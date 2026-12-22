@@ -287,16 +287,42 @@ function registerUndercoverHandlers(io, roomManager) {
         const result = engine.startGame(socket.ucPlayerId);
         if (!result.success) return socket.emit('uc_error', { message: result.error });
 
-        // Send each player their private word reveal
-        for (const player of engine.players.values()) {
-          if (player.connected && player.socketId) {
-            const state = engine.getStateForPlayer(player.id);
-            // game_started carries the full personalised state
-            io.to(player.socketId).emit('uc_game_started', { state });
+        if (engine.settings.passThePhone) {
+          // Pass-the-phone mode: send ONE event to the host socket containing
+          // the ordered list of all players with their private words.
+          // The host device runs the sequential word-reveal UI locally.
+          const ptpPlayers = [...engine.players.values()].map(p => ({
+            id:       p.id,
+            name:     p.name,
+            role:     p.role,
+            roleMeta: engine._getRoleMeta(p.role),
+            word:     p.role === 'undercover' ? engine.wordB
+                    : p.role === 'civilian'   ? engine.wordA
+                    : null,
+          }));
+          // Shuffle so the host sees players in a random order (avoids host knowing who goes first)
+          const shuffled = ptpPlayers.slice().sort(() => Math.random() - 0.5);
+
+          // Send a single state to the host that includes ptp payload
+          const baseState = engine.getStateForPlayer(socket.ucPlayerId);
+          socket.emit('uc_game_started', {
+            state: {
+              ...baseState,
+              passThePhone: true,
+              ptpPlayers:   shuffled,
+            },
+          });
+        } else {
+          // Normal networked mode: send each player their private word reveal
+          for (const player of engine.players.values()) {
+            if (player.connected && player.socketId) {
+              const state = engine.getStateForPlayer(player.id);
+              io.to(player.socketId).emit('uc_game_started', { state });
+            }
           }
         }
 
-        console.log(`[UC] Game started: ${engine.roomCode}`);
+        console.log(`[UC] Game started: ${engine.roomCode} (passThePhone=${engine.settings.passThePhone})`);
       } catch (err) {
         console.error('[uc_start_game]', err);
         socket.emit('uc_error', { message: 'Failed to start game.' });
@@ -340,29 +366,27 @@ function registerUndercoverHandlers(io, roomManager) {
       }
     });
 
-    // ── HOST ADVANCE (force next clue) ────────────────────────
-    socket.on('uc_host_advance', ({ roomCode } = {}) => {
+    // ── HOST END CLUES (move to voting) ──────────────────────
+    socket.on('uc_host_end_clues', ({ roomCode } = {}) => {
       try {
         const engine = getUcEngineForSocket(socket, roomCode, roomManager);
         if (!engine) return;
-
-        const result = engine.hostAdvanceClue(socket.ucPlayerId);
+        const result = engine.hostEndClues(socket.ucPlayerId);
         if (!result.success) return socket.emit('uc_error', { message: result.error });
       } catch (err) {
-        console.error('[uc_host_advance]', err);
+        console.error('[uc_host_end_clues]', err);
       }
     });
 
-    // ── HOST START VOTE ───────────────────────────────────────
-    socket.on('uc_host_start_vote', ({ roomCode } = {}) => {
+    // ── HOST END VOTE (resolve immediately) ───────────────────
+    socket.on('uc_host_end_vote', ({ roomCode } = {}) => {
       try {
         const engine = getUcEngineForSocket(socket, roomCode, roomManager);
         if (!engine) return;
-
-        const result = engine.hostStartVote(socket.ucPlayerId);
+        const result = engine.hostEndVote(socket.ucPlayerId);
         if (!result.success) return socket.emit('uc_error', { message: result.error });
       } catch (err) {
-        console.error('[uc_host_start_vote]', err);
+        console.error('[uc_host_end_vote]', err);
       }
     });
 
@@ -453,6 +477,23 @@ function registerUndercoverHandlers(io, roomManager) {
         });
       } catch (err) {
         console.error('[uc_send_chat]', err);
+      }
+    });
+
+    // ── CANCEL GAME (host only — ends game mid-play and returns all to home) ──
+    socket.on('uc_cancel_game', ({ roomCode } = {}) => {
+      try {
+        const engine = getUcEngineForSocket(socket, roomCode, roomManager);
+        if (!engine) return;
+        if (socket.ucPlayerId !== engine.hostId) {
+          return socket.emit('uc_error', { message: 'Only the host can cancel the game.' });
+        }
+        const store = getUcStore(roomManager);
+        io.to(engine.roomCode).emit('uc_room_closed', { reason: 'The host cancelled the game.' });
+        deleteUcRoom(store, engine.roomCode);
+      } catch (err) {
+        console.error('[uc_cancel_game]', err);
+        socket.emit('uc_error', { message: 'Failed to cancel the game.' });
       }
     });
 

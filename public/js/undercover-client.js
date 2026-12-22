@@ -45,6 +45,10 @@ const UCState = {
   timerInterval: null,
   phaseEndTime:  null,
   clueTimerInterval: null,
+
+  // Pass-the-phone
+  ptpPlayers:    [],   // ordered list { id, name, role, word } for reveal sequence
+  ptpIndex:      0,    // current player index in the reveal sequence
 };
 
 const UC_SESSION_KEY = 'uc_session';
@@ -157,6 +161,11 @@ function bindUcLobbyEvents() {
     showScreen('home');
   });
 
+  qs('#uc-btn-cancel-lobby')?.addEventListener('click', () => {
+    if (!confirm('Cancel this room? All players will be sent back to home.')) return;
+    getSocket().emit('uc_cancel_game', { roomCode: UCState.roomCode });
+  });
+
   // Settings controls (host only — changes sent on each interaction)
   bindSettingsControls();
 }
@@ -183,13 +192,13 @@ function bindSettingsControls() {
     });
   });
 
-  // Toggle groups (data-val attribute)
+  // Toggle groups
   [
     ['#uc-undercover-count-group', 'undercoverCount', v => parseInt(v)],
     ['#uc-include-blank-group',    'includeBlank',    v => v === 'true'],
     ['#uc-clue-time-group',        'clueTimeLimit',   v => parseInt(v)],
-    ['#uc-discuss-time-group',     'discussTime',     v => parseInt(v)],
     ['#uc-vote-time-group',        'voteTime',        v => parseInt(v)],
+    ['#uc-pass-phone-group',       'passThePhone',    v => v === 'true'],
   ].forEach(([groupSel, key, parse]) => {
     qs(groupSel)?.addEventListener('click', e => {
       const btn = e.target.closest('.stg-btn');
@@ -216,8 +225,7 @@ function bindSettingsControls() {
   qs('#uc-max-rounds')?.addEventListener('input', e => {
     clearTimeout(roundsDebounce);
     roundsDebounce = setTimeout(() => {
-      const val = Math.max(0, Math.min(20, parseInt(e.target.value) || 0));
-      emitSettingsChange({ maxRounds: val });
+      emitSettingsChange({ maxRounds: Math.max(0, Math.min(20, parseInt(e.target.value) || 0)) });
     }, 500);
   });
 }
@@ -237,11 +245,13 @@ function bindUcGameEvents() {
   });
 
   qs('#uc-btn-vote-skip')?.addEventListener('click', () => submitUcVote('skip'));
-  qs('#uc-btn-host-advance')?.addEventListener('click', () => {
-    getSocket().emit('uc_host_advance', { roomCode: UCState.roomCode });
+
+  qs('#uc-btn-host-end-clues')?.addEventListener('click', () => {
+    getSocket().emit('uc_host_end_clues', { roomCode: UCState.roomCode });
   });
-  qs('#uc-btn-host-start-vote')?.addEventListener('click', () => {
-    getSocket().emit('uc_host_start_vote', { roomCode: UCState.roomCode });
+
+  qs('#uc-btn-host-end-vote')?.addEventListener('click', () => {
+    getSocket().emit('uc_host_end_vote', { roomCode: UCState.roomCode });
   });
 
   qs('#uc-btn-submit-guess')?.addEventListener('click', submitUcGuess);
@@ -251,6 +261,19 @@ function bindUcGameEvents() {
 
   qs('#uc-btn-toggle-log')?.addEventListener('click', () => {
     qs('#uc-event-log-panel')?.classList.toggle('hidden');
+  });
+
+  // ── Leave / Cancel game ───────────────────
+  qs('#uc-btn-leave-game')?.addEventListener('click', () => {
+    if (!confirm('Leave the game? You won\'t be able to rejoin.')) return;
+    getSocket().emit('uc_leave_room', { roomCode: UCState.roomCode });
+    clearUcSession();
+    showScreen('home');
+  });
+
+  qs('#uc-btn-cancel-game')?.addEventListener('click', () => {
+    if (!confirm('Cancel the game for everyone? This will end the game immediately.')) return;
+    getSocket().emit('uc_cancel_game', { roomCode: UCState.roomCode });
   });
 }
 
@@ -351,6 +374,21 @@ function initUcSocket() {
     UCState.myVote         = null;
     UCState.isMyGuessTurn  = false;
 
+    // Show cancel button for host, leave for all
+    qs('#uc-btn-cancel-game')?.classList.toggle('hidden', !UCState.isHost);
+
+    // Pass-the-phone mode: intercept here and run the sequential reveal overlay
+    if (state.passThePhone && state.ptpPlayers) {
+      UCState.ptpPlayers = state.ptpPlayers;
+      UCState.ptpIndex   = 0;
+      showScreen('uc-game');
+      renderUcPhaseHeader(state.phase, state.round);
+      renderUcPlayerList(state.players);
+      renderUcWordPill(null, null); // hide word pill during PTP
+      startPtpReveal();
+      return;
+    }
+
     showScreen('uc-game');
     renderUcPhaseHeader(state.phase, state.round);
     renderUcPlayerList(state.players);
@@ -414,19 +452,20 @@ function initUcSocket() {
     }
   });
 
-  // ── Clue turn ─────────────────────────────
-  s.on('uc_clue_turn', data => {
-    UCState.phase = 'uc_clue_giving';
-    if (data.clueEndTime) startUcClueTimer(data.clueEndTime);
-    renderClueTurnUpdate(data);
-  });
-
-  // ── Clue submitted ────────────────────────
-  s.on('uc_clue_submitted', ({ entry, clues }) => {
-    stopUcClueTimer();
-    appendClueEntry(entry, clues);
-    // Request state so board refreshes cleanly
-    getSocket().emit('uc_request_state', { roomCode: UCState.roomCode });
+  // ── Clue update (any player submitted/updated — simultaneous) ──
+  s.on('uc_clue_update', data => {
+    if (UCState.gameState) {
+      UCState.gameState.clues          = data.clues || [];
+      UCState.gameState.submittedCount = data.submittedCount;
+      UCState.gameState.totalAlive     = data.totalAlive;
+    }
+    // Mark myself as having clued if my entry appears
+    if (data.clues?.some(c => c.playerId === UCState.playerId)) {
+      UCState.clueSubmitted = true;
+    }
+    renderClueBoardLive(data.clues || [], data.submittedCount, data.totalAlive);
+    // Refresh my input area (may change from "submit" to "update")
+    if (UCState.gameState) renderMyClueInput(UCState.gameState);
   });
 
   // ── Vote update ───────────────────────────
@@ -463,7 +502,7 @@ function initUcSocket() {
     stopUcClueTimer();
     addUcSystemChat(
       result.correct
-        ? `🎯 ${escHtml(result.playerName)} guessed "${escHtml(result.guess)}" — CORRECT! ${result.isUndercover ? 'Undercover' : 'Blank'} wins!`
+        ? `🎯 ${escHtml(result.playerName)} guessed "${escHtml(result.guess)}" — CORRECT! ${result.isUndercover ? 'Impersonator' : 'Blank'} wins!`
         : `❌ ${escHtml(result.playerName)} guessed "${escHtml(result.guess || '?')}" — Wrong!`
     );
     toast(result.correct ? '🎯 Correct guess!' : '❌ Wrong guess!', result.correct ? 'success' : 'error', 4000);
@@ -543,6 +582,10 @@ function renderUcLobby(state) {
   startBtn.disabled = !canStart;
   startBtn.style.display = isHost ? '' : 'none';
 
+  // Cancel lobby button — host only
+  const cancelBtn = qs('#uc-btn-cancel-lobby');
+  if (cancelBtn) cancelBtn.classList.toggle('hidden', !isHost);
+
   qs('#uc-host-note').textContent = isHost
     ? (count < minPlayers
         ? `Need ${minPlayers - count} more player${minPlayers - count !== 1 ? 's' : ''} to start.`
@@ -586,14 +629,14 @@ function renderSettingsView(settings) {
   if (!container) return;
   const rows = [
     ['Category',   settings.category === 'random' ? 'Random' : settings.category === 'custom' ? 'Custom' : settings.category],
-    ['Undercovers', settings.undercoverCount],
+    ['Impersonators', settings.undercoverCount],
     ['Blank',      settings.includeBlank ? 'On' : 'Off'],
-    ['Clue Timer', settings.clueTimeLimit === 0 ? 'None' : `${settings.clueTimeLimit}s`],
-    ['Discussion', `${settings.discussTime}s`],
-    ['Vote Timer', `${settings.voteTime}s`],
+    ['Clue Timer', settings.clueTimeLimit === 0 ? '∞ Unlimited' : `${settings.clueTimeLimit}s`],
+    ['Vote Timer', settings.voteTime === 0 ? '∞ Unlimited' : `${settings.voteTime}s`],
     ['Show Category', settings.showCategoryToAll ? 'Yes' : 'No'],
     ['Reveal on Elim', settings.revealRoleOnElim ? 'Yes' : 'No'],
     ['Max Rounds', settings.maxRounds === 0 ? 'Unlimited' : settings.maxRounds],
+    ['📱 Pass-the-Phone', settings.passThePhone ? 'On' : 'Off'],
   ];
   container.innerHTML = rows.map(([k, v]) =>
     `<div class="uc-settings-view-row"><span>${k}</span><span>${escHtml(String(v))}</span></div>`
@@ -618,6 +661,7 @@ function syncSettingsUI(settings) {
     '#uc-clue-time-group':        String(settings.clueTimeLimit),
     '#uc-discuss-time-group':     String(settings.discussTime),
     '#uc-vote-time-group':        String(settings.voteTime),
+    '#uc-pass-phone-group':       String(settings.passThePhone),
   };
   for (const [sel, val] of Object.entries(groups)) {
     qs(sel)?.querySelectorAll('.stg-btn').forEach(btn => {
@@ -769,12 +813,8 @@ function renderUcPhasePanel(phase, state) {
       showUcPanel('uc-panel-word-reveal');
       break;
     case 'uc_clue_giving':
-      renderCluePanelBase(state);
+      renderCluePanelSimultaneous(state);
       showUcPanel('uc-panel-clue-giving');
-      break;
-    case 'uc_discussion':
-      renderDiscussionPanel(state);
-      showUcPanel('uc-panel-discussion');
       break;
     case 'uc_voting':
       renderUcVotePanel(state);
@@ -828,144 +868,46 @@ function renderWordRevealPanel(state) {
   `;
 }
 
-// ── Clue Panel ──
-function renderCluePanelBase(state) {
+// ── Clue Panel (Simultaneous) ──
+function renderCluePanelSimultaneous(state) {
   if (!state) return;
-  const clues     = state.clues || [];
-  const currentId = state.currentClueTurnId;
-  const players   = state.players || [];
-  const alivePls  = players.filter(p => p.alive);
-  const isMyTurn  = currentId === UCState.playerId;
-  const isMeDead  = players.find(p => p.id === UCState.playerId)?.alive === false;
-
-  // Build clue board
-  buildClueBoard(state, clues, alivePls, currentId);
-
-  // Input area
-  const inputArea = qs('#uc-clue-input-area');
-  if (!inputArea) return;
-
-  if (isMeDead) {
-    inputArea.innerHTML = `<p style="color:var(--text-muted);font-size:0.9rem">You are eliminated — watching the clues.</p>`;
-  } else if (UCState.clueSubmitted) {
-    inputArea.innerHTML = `<div class="uc-clue-submitted">✅ Clue submitted! Waiting for others…</div>`;
-  } else if (isMyTurn) {
-    const allowSkip = state.settings?.allowSkipClue !== false;
-    inputArea.innerHTML = `
-      <div class="uc-clue-my-turn">
-        <h3>🎤 It's your turn!</h3>
-        <p>Give <strong>one word or short phrase</strong> as a clue. Don't say your word directly.</p>
-        <div class="uc-clue-form">
-          <input type="text" id="uc-clue-field" class="uc-input" placeholder="Your clue…" maxlength="60" autocomplete="off" />
-          <button class="btn btn-primary" id="uc-btn-submit-clue">Submit</button>
-          ${allowSkip ? '<button class="btn btn-ghost" id="uc-btn-skip-clue">Skip</button>' : ''}
-        </div>
-      </div>
-    `;
-    qs('#uc-btn-submit-clue')?.addEventListener('click', () => {
-      const val = (qs('#uc-clue-field')?.value || '').trim();
-      if (!val) { toast('Please enter a clue.', 'error'); return; }
-      getSocket().emit('uc_submit_clue', { roomCode: UCState.roomCode, clue: val });
-      UCState.clueSubmitted = true;
-      inputArea.innerHTML = `<div class="uc-clue-submitted">✅ Clue submitted! Waiting for others…</div>`;
-    });
-    qs('#uc-clue-field')?.addEventListener('keydown', e => {
-      if (e.key === 'Enter') qs('#uc-btn-submit-clue')?.click();
-    });
-    qs('#uc-btn-skip-clue')?.addEventListener('click', () => {
-      getSocket().emit('uc_skip_clue', { roomCode: UCState.roomCode });
-      UCState.clueSubmitted = true;
-      inputArea.innerHTML = `<div class="uc-clue-submitted">⏭ Clue skipped.</div>`;
-    });
-    setTimeout(() => qs('#uc-clue-field')?.focus(), 100);
-  } else {
-    const currentPlayer = players.find(p => p.id === currentId);
-    inputArea.innerHTML = currentPlayer
-      ? `<div class="uc-clue-waiting"><div class="spinner"></div><span>Waiting for <strong>${escHtml(currentPlayer.name)}</strong> to give their clue…</span></div>`
-      : `<div class="uc-clue-waiting"><div class="spinner"></div><span>Waiting…</span></div>`;
-  }
-
-  // Host controls
+  renderClueBoardLive(state.clues || [], state.submittedCount || 0, state.totalAlive || 0);
+  renderMyClueInput(state);
   const hostCtrl = qs('#uc-host-controls');
   if (hostCtrl) hostCtrl.classList.toggle('hidden', !UCState.isHost);
 }
 
-function buildClueBoard(state, clues, alivePlayers, currentId) {
+/** Render the live clue board showing who has submitted and what they said. */
+function renderClueBoardLive(clues, submittedCount, totalAlive) {
   const board = qs('#uc-clue-board');
   if (!board) return;
-  board.innerHTML = `<h4>💬 Clues so far — Round ${state?.round || 1}</h4>`;
 
-  // Show a row for every alive player in clue order
-  const clueOrder = state?.players?.filter(p => p.alive)?.map(p => p.id) || [];
-
-  alivePlayers.forEach((p, idx) => {
-    const clueEntry = clues.find(c => c.playerId === p.id);
-    const isCurrent = p.id === currentId && !clueEntry;
-    const isMe      = p.id === UCState.playerId;
-
-    const row = document.createElement('div');
-    row.className = `clue-entry${isCurrent ? ' is-current-turn' : ''}`;
-    row.innerHTML = `
-      <span class="ce-order">${idx + 1}.</span>
-      <span class="ce-name">${escHtml(p.name)}${isMe ? ' (you)' : ''}</span>
-      ${clueEntry
-        ? (clueEntry.skipped
-          ? `<span class="ce-skip">— passed —</span>`
-          : `<span class="ce-clue">"${escHtml(clueEntry.clue)}"</span>`)
-        : isCurrent
-          ? `<span class="ce-waiting">giving clue…</span>`
-          : `<span class="ce-waiting" style="opacity:.4">waiting…</span>`
-      }
+  // Progress bar
+  const progress = qs('#uc-clue-progress');
+  if (progress) {
+    const pct = totalAlive > 0 ? Math.round(submittedCount / totalAlive * 100) : 0;
+    progress.innerHTML = `
+      <div class="uc-progress-row">
+        <span>${submittedCount} of ${totalAlive} players have given clues</span>
+        <div class="uc-progress-bar"><div class="uc-progress-fill" style="width:${pct}%"></div></div>
+      </div>
     `;
-    board.appendChild(row);
-  });
-}
-
-function renderClueTurnUpdate(data) {
-  if (!UCState.gameState) return;
-  UCState.gameState.currentClueTurnId = data.currentPlayerId;
-  UCState.gameState.clues             = data.clues;
-  renderCluePanelBase(UCState.gameState);
-}
-
-function appendClueEntry(entry) {
-  // Just refresh the board from state
-  if (UCState.gameState) {
-    if (!UCState.gameState.clues) UCState.gameState.clues = [];
-    // Update if exists, push if new
-    const idx = UCState.gameState.clues.findIndex(c => c.playerId === entry.playerId);
-    if (idx >= 0) UCState.gameState.clues[idx] = entry;
-    else UCState.gameState.clues.push(entry);
-
-    if (UCState.phase === 'uc_clue_giving') {
-      renderCluePanelBase(UCState.gameState);
-    }
   }
 
-  // Also update discussion board
-  if (UCState.phase === 'uc_discussion') renderDiscussionPanel(UCState.gameState);
+  board.innerHTML = `<h4>💬 Clues — click to see all</h4>`;
 
-  addUcSystemChat(
-    entry.skipped
-      ? `${escHtml(entry.playerName)} passed their clue.`
-      : `${escHtml(entry.playerName)}: "${escHtml(entry.clue)}"`
-  );
-}
+  if (clues.length === 0) {
+    board.insertAdjacentHTML('beforeend', `<p class="uc-board-empty">No clues yet — be the first!</p>`);
+    return;
+  }
 
-// ── Discussion Panel ──
-function renderDiscussionPanel(state) {
-  const board = qs('#uc-discussion-clues');
-  if (!board || !state) return;
-  const clues   = state.clues || [];
-  const players = state.players || [];
-
-  board.innerHTML = `<h4>📋 All Clues — Round ${state.round || 1}</h4>`;
   clues.forEach((c, i) => {
-    const row = document.createElement('div');
-    row.className = 'clue-entry';
+    const isMe = c.playerId === UCState.playerId;
+    const row  = document.createElement('div');
+    row.className = `clue-entry${isMe ? ' is-mine' : ''}`;
     row.innerHTML = `
       <span class="ce-order">${i + 1}.</span>
-      <span class="ce-name">${escHtml(c.playerName)}</span>
+      <span class="ce-name">${escHtml(c.playerName)}${isMe ? ' <em>(you)</em>' : ''}</span>
       ${c.skipped
         ? `<span class="ce-skip">— passed —</span>`
         : `<span class="ce-clue">"${escHtml(c.clue)}"</span>`
@@ -973,21 +915,92 @@ function renderDiscussionPanel(state) {
     `;
     board.appendChild(row);
   });
+}
 
-  if (clues.length === 0) {
-    board.insertAdjacentHTML('beforeend', '<p style="color:var(--text-muted);font-size:.85rem">No clues given yet.</p>');
+/** Render MY clue input (submit first time, or update existing). */
+function renderMyClueInput(state) {
+  const container = qs('#uc-clue-my-input');
+  if (!container) return;
+
+  const players    = state?.players || [];
+  const me         = players.find(p => p.id === UCState.playerId);
+  const isMeDead   = me?.alive === false;
+  const allowSkip  = state?.settings?.allowSkipClue !== false;
+  const myExisting = (state?.clues || []).find(c => c.playerId === UCState.playerId)
+                  || (UCState.gameState?.clues || []).find?.(c => c.playerId === UCState.playerId);
+
+  if (isMeDead) {
+    container.innerHTML = `<p class="uc-clue-watching">💀 You are eliminated — watching the clues.</p>`;
+    return;
   }
 
-  const hostBtn = qs('#uc-host-vote-btn');
-  if (hostBtn) hostBtn.classList.toggle('hidden', !UCState.isHost);
+  const isUpdate   = !!myExisting;
+  const existingVal = isUpdate ? (myExisting.clue || '') : '';
+
+  container.innerHTML = `
+    <div class="uc-clue-my-turn">
+      <h3>${isUpdate ? '✏️ Update your clue' : '🎤 Give your clue'}</h3>
+      <p>One word or short phrase — don't say your word directly. You can ${isUpdate ? 'update it' : 'change it'} until time runs out.</p>
+      ${isUpdate ? `<p class="uc-current-clue">Current: <strong>"${escHtml(existingVal || '(pass)')}"</strong></p>` : ''}
+      <div class="uc-clue-form">
+        <input type="text" id="uc-clue-field" class="uc-input"
+          placeholder="${isUpdate ? 'New clue…' : 'Your clue…'}"
+          maxlength="60" autocomplete="off"
+          value="${escHtml(existingVal)}" />
+        <button class="btn btn-primary" id="uc-btn-submit-clue">${isUpdate ? 'Update' : 'Submit'}</button>
+        ${allowSkip ? `<button class="btn btn-ghost" id="uc-btn-skip-clue">${myExisting?.skipped ? '✓ Passed' : 'Pass'}</button>` : ''}
+      </div>
+    </div>
+  `;
+
+  const submitBtn = qs('#uc-btn-submit-clue');
+  const field     = qs('#uc-clue-field');
+
+  submitBtn?.addEventListener('click', () => {
+    const val = (field?.value || '').trim();
+    if (!val && !allowSkip) { toast('Please enter a clue.', 'error'); return; }
+    getSocket().emit('uc_submit_clue', { roomCode: UCState.roomCode, clue: val });
+    submitBtn.textContent = 'Updating…';
+    submitBtn.disabled = true;
+  });
+
+  field?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') submitBtn?.click();
+  });
+
+  qs('#uc-btn-skip-clue')?.addEventListener('click', () => {
+    getSocket().emit('uc_skip_clue', { roomCode: UCState.roomCode });
+  });
+
+  if (!isUpdate) setTimeout(() => field?.focus(), 50);
 }
 
 // ── Voting Panel ──
 function renderUcVotePanel(state) {
-  const area    = qs('#uc-vote-action-area');
-  const tally   = qs('#uc-vote-tally-bar');
+  // Show clues recap at top of voting panel
+  const clueRecap = qs('#uc-voting-clues');
+  if (clueRecap && state) {
+    const clues = state.clues || [];
+    clueRecap.innerHTML = `<h4>📋 Clues from this round</h4>`;
+    if (clues.length === 0) {
+      clueRecap.insertAdjacentHTML('beforeend', `<p style="color:var(--text-muted);font-size:.82rem">No clues were given.</p>`);
+    } else {
+      clues.forEach((c, i) => {
+        const row = document.createElement('div');
+        row.className = 'clue-entry';
+        row.innerHTML = `
+          <span class="ce-order">${i + 1}.</span>
+          <span class="ce-name">${escHtml(c.playerName)}</span>
+          ${c.skipped ? `<span class="ce-skip">— passed —</span>` : `<span class="ce-clue">"${escHtml(c.clue)}"</span>`}
+        `;
+        clueRecap.appendChild(row);
+      });
+    }
+  }
+
+  const area  = qs('#uc-vote-action-area');
   if (!area || !state) return;
-  area.innerHTML  = '';
+  area.innerHTML = '';
 
   const players = state.players || [];
   const me      = players.find(p => p.id === UCState.playerId);
@@ -996,6 +1009,7 @@ function renderUcVotePanel(state) {
   if (!canVote) {
     area.innerHTML = `<p style="color:var(--text-muted);font-size:.9rem">You are eliminated — watching the vote.</p>`;
     qs('#uc-btn-vote-skip')?.setAttribute('style', 'display:none');
+    qs('#uc-host-vote-btn')?.classList.add('hidden');
     return;
   }
 
@@ -1103,8 +1117,8 @@ function renderUcBlankGuessPanel(guesserName, isUndercover, isMe, deadline) {
   const waitText = qs('#uc-guess-waiting-text');
   const promptTx = qs('#uc-guess-prompt-text');
 
-  const role = isUndercover ? 'Undercover' : 'Blank';
-  if (title) title.textContent = isUndercover ? '🕵️ Undercover\'s Last Chance' : '❓ Blank\'s Last Chance';
+  const role = isUndercover ? 'Impersonator' : 'Blank';
+  if (title) title.textContent = isUndercover ? '🕵️ Impersonator\'s Last Chance' : '❓ Blank\'s Last Chance';
   if (subtitle) subtitle.textContent = `${escHtml(guesserName)} has 30 seconds to guess the civilian word.`;
   if (promptTx) promptTx.textContent = `What is the civilian word? (${role} guessing)`;
 
@@ -1161,7 +1175,7 @@ function renderUcGameOver(data) {
         <div class="ufw-word">${escHtml(wordA)}</div>
       </div>
       <div class="uc-final-word-item undercover">
-        <div class="ufw-label">🕵️ Undercover Word</div>
+        <div class="ufw-label">🕵️ Impersonator Word</div>
         <div class="ufw-word">${escHtml(wordB)}</div>
       </div>
     </div>
@@ -1316,6 +1330,102 @@ function renderUcEventLog(log) {
     li.innerHTML = `<span class="log-round">R${entry.round}</span>${escHtml(entry.message)}`;
     list.appendChild(li);
   });
+}
+
+// ─────────────────────────────────────────────
+// PASS-THE-PHONE MODE
+// ─────────────────────────────────────────────
+
+/**
+ * Kick off the sequential per-player word reveal for pass-the-phone mode.
+ * UCState.ptpPlayers must already be populated from uc_game_started.
+ */
+function startPtpReveal() {
+  UCState.ptpIndex = 0;
+  bindPtpButtons();
+  showPtpStep('hand');
+  qs('#ptp-overlay')?.classList.remove('hidden');
+  ptpUpdateHandStep();
+}
+
+function bindPtpButtons() {
+  qs('#ptp-btn-ready')?.addEventListener('click', () => {
+    showPtpStep('reveal');
+    ptpPopulateReveal();
+  });
+
+  qs('#ptp-btn-lock')?.addEventListener('click', () => {
+    showPtpStep('locked');
+  });
+
+  qs('#ptp-btn-next')?.addEventListener('click', () => {
+    UCState.ptpIndex++;
+    if (UCState.ptpIndex >= UCState.ptpPlayers.length) {
+      showPtpStep('done');
+    } else {
+      showPtpStep('hand');
+      ptpUpdateHandStep();
+    }
+  });
+
+  qs('#ptp-btn-start-play')?.addEventListener('click', () => {
+    // All players have seen their words — close overlay and begin game
+    qs('#ptp-overlay')?.classList.add('hidden');
+
+    // Now show the game board normally (the state was stored in UCState already)
+    const state = UCState.gameState;
+    // In PTP mode, myWord is not meaningful (it's the host's word), so hide the word pill
+    renderUcWordPill(null, null);
+    renderUcPhasePanel(state.phase, state);
+    if (state.phaseEndTime) startUcTimer(state.phaseEndTime);
+  });
+}
+
+function showPtpStep(step) {
+  ['hand', 'reveal', 'locked', 'done'].forEach(s => {
+    qs(`#ptp-step-${s}`)?.classList.toggle('hidden', s !== step);
+  });
+}
+
+function ptpUpdateHandStep() {
+  const p = UCState.ptpPlayers[UCState.ptpIndex];
+  if (!p) return;
+  if (qs('#ptp-player-name')) qs('#ptp-player-name').textContent = p.name;
+}
+
+function ptpPopulateReveal() {
+  const p = UCState.ptpPlayers[UCState.ptpIndex];
+  if (!p) return;
+
+  const roleMeta = p.roleMeta || {};
+  const isBlank  = p.role === 'blank';
+  const isUC     = p.role === 'undercover';
+
+  // Role badge
+  const badge = qs('#ptp-role-badge');
+  if (badge) {
+    badge.textContent = `${roleMeta.emoji || '❓'} ${roleMeta.label || p.role}`;
+    badge.className = `ptp-role-badge ptp-role-${p.role}`;
+  }
+
+  // Word box
+  const wordBox = qs('#ptp-word-box');
+  const wordEl  = qs('#ptp-word');
+  const hintEl  = qs('#ptp-word-hint');
+
+  if (isBlank) {
+    if (wordBox) wordBox.classList.add('ptp-word-box--blank');
+    if (wordEl)  wordEl.textContent = '???';
+    if (hintEl)  hintEl.textContent = 'You have no word. Listen to everyone\'s clues and try to blend in.';
+  } else {
+    if (wordBox) wordBox.classList.remove('ptp-word-box--blank');
+    if (wordEl)  wordEl.textContent = p.word || '???';
+    if (hintEl) {
+      hintEl.textContent = isUC
+        ? '⚠️ You are the Impersonator — your word is DIFFERENT from the civilians. Blend in!'
+        : 'You are a Civilian. Give clues that prove you know the word without saying it.';
+    }
+  }
 }
 
 // ─────────────────────────────────────────────

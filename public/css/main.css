@@ -1625,3 +1625,154 @@ body.game-undercover .home-cards .card.uc-card    { display: flex; }
 .vote-result-card.uc-no-elim    { border-color: rgba(74,158,255,0.3); }
 
 /* Home cards: uc-card default hidden — body.game-undercover class handles toggling */
+
+/* ════════════════════════════════════════════════
+   LEAVE / CANCEL GAME — header buttons
+════════════════════════════════════════════════ */
+.uc-leave-btn {
+  font-size: 0.75rem;
+  padding: 4px 10px;
+  margin-left: 6px;
+  white-space: nowrap;
+}
+
+.game-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Cancel lobby button */
+#uc-btn-cancel-lobby {
+  margin-top: 8px;
+}
+
+/* ════════════════════════════════════════════════
+   PASS-THE-PHONE OVERLAY
+════════════════════════════════════════════════ */
+.ptp-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: var(--bg-primary, #0d0e18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.ptp-overlay.hidden { display: none; }
+
+.ptp-box {
+  background: var(--bg-card, #1a1b2e);
+  border: 1px solid var(--border-light, rgba(255,255,255,0.08));
+  border-radius: var(--radius-xl, 20px);
+  padding: 40px 32px;
+  max-width: 420px;
+  width: 100%;
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+}
+
+.ptp-step { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.ptp-step.hidden { display: none; }
+
+.ptp-pass-prompt {
+  font-size: 0.85rem;
+  color: var(--text-muted, #8899aa);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  margin: 0;
+}
+
+.ptp-player-name {
+  font-family: var(--font-display, 'Cinzel', serif);
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--text-primary, #fff);
+  margin: 0;
+}
+
+.ptp-instruction {
+  font-size: 0.88rem;
+  color: var(--text-secondary, #aab);
+  margin: 0;
+  max-width: 300px;
+}
+
+.ptp-role-badge {
+  display: inline-block;
+  font-size: 1.1rem;
+  font-weight: 600;
+  padding: 8px 20px;
+  border-radius: 999px;
+  margin: 0;
+}
+.ptp-role-badge.ptp-role-civilian   { background: rgba(74,158,255,0.15); color: var(--uc-civilian-color, #4a9eff); }
+.ptp-role-badge.ptp-role-undercover { background: rgba(155,109,255,0.2); color: var(--uc-undercover-color, #9b6dff); }
+.ptp-role-badge.ptp-role-blank      { background: rgba(144,144,160,0.15); color: var(--uc-blank-color, #8899aa); }
+
+.ptp-your-role-label {
+  font-size: 0.75rem;
+  color: var(--text-muted, #8899aa);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  margin: 0;
+}
+
+.ptp-word-box {
+  background: var(--bg-raised, #12131f);
+  border: 1px solid var(--border-light, rgba(255,255,255,0.08));
+  border-radius: var(--radius-lg, 14px);
+  padding: 20px 28px;
+  width: 100%;
+  max-width: 320px;
+}
+.ptp-word-box--blank {
+  border-color: rgba(136,153,170,0.3);
+  opacity: 0.7;
+}
+
+.ptp-word-label {
+  font-size: 0.72rem;
+  color: var(--text-muted, #8899aa);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  margin: 0 0 8px;
+}
+
+.ptp-word {
+  font-family: var(--font-display, 'Cinzel', serif);
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--text-primary, #fff);
+  margin: 0;
+  letter-spacing: .02em;
+}
+
+.ptp-word-hint {
+  font-size: 0.8rem;
+  color: var(--uc-undercover-color, #9b6dff);
+  margin: 10px 0 0;
+  line-height: 1.5;
+}
+
+.ptp-lock-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted, #8899aa);
+  margin: 0;
+}
+
+.ptp-lock-icon {
+  font-size: 3rem;
+  margin: 0;
+  line-height: 1;
+}
+
+.ptp-lock-msg {
+  font-size: 1rem;
+  color: var(--text-secondary, #ccd);
+  margin: 0;
+  font-weight: 500;
+}

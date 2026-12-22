@@ -74,10 +74,10 @@ const UC_ROLE_META = {
     label: 'Civilian',
     emoji: '👤',
     team: UC_TEAMS.CIVILIAN,
-    description: 'You have the real word. Give clues that prove you know it without revealing it to the Undercover.',
+    description: 'You have the real word. Give clues that prove you know it without revealing it to the Impersonator.',
   },
   [UC_ROLES.UNDERCOVER]: {
-    label: 'Undercover',
+    label: 'Impersonator',
     emoji: '🕵️',
     team: UC_TEAMS.UNDERCOVER,
     description: 'You have a similar but different word. Blend in with the Civilians — don\'t get caught!',
@@ -107,13 +107,13 @@ const DEFAULT_SETTINGS = {
   customWordB:        '',
   undercoverCount:    1,
   includeBlank:       false,
-  clueTimeLimit:      60,      // seconds per clue; 0 = no timer
-  discussTime:        90,      // seconds
-  voteTime:           45,      // seconds
+  clueTimeLimit:      60,      // seconds for the whole clue round; 0 = unlimited (host ends manually)
+  voteTime:           45,      // seconds for voting; 0 = unlimited (host ends manually)
   showCategoryToAll:  false,
   allowSkipClue:      true,
   revealRoleOnElim:   true,
   maxRounds:          0,       // 0 = no limit
+  passThePhone:       false,   // single-device mode: each player privately sees their word in turn
 };
 
 const MIN_PLAYERS = 3;
@@ -157,10 +157,8 @@ class UndercoverEngine {
     this.category  = '';
     this.categoryLabel = '';
 
-    /** Clue-giving state */
-    this.clueOrder      = [];   // [playerId, ...] ordered for current round
-    this.clueIndex      = 0;   // whose turn it is
-    this.clues          = [];   // [{ playerId, playerName, clue, skipped }]
+    /** Clue-giving state — simultaneous: anyone can submit any time */
+    this.clues          = new Map(); // playerId → { playerId, playerName, clue, skipped, updatedAt }
     this.clueTimer      = null;
     this.clueEndTime    = null;
 
@@ -228,12 +226,10 @@ class UndercoverEngine {
       player.alive     = false;
       this._log(`${player.name} disconnected and was removed from the game.`);
 
-      // If it was this player's clue turn, advance
+      // Simultaneous clue phase — broadcast updated state
       if (this.phase === UC_PHASES.CLUE_GIVING) {
-        const currentTurnId = this.clueOrder[this.clueIndex];
-        if (currentTurnId === playerId) {
-          this._advanceClueTurn();
-        }
+        this._broadcastClueState();
+        this._checkAllCluesIn();
       }
       this._checkWinCondition();
     }
@@ -256,6 +252,8 @@ class UndercoverEngine {
   getAlivePlayers()    { return [...this.players.values()].filter(p => p.alive); }
   getConnectedPlayers(){ return [...this.players.values()].filter(p => p.connected); }
 
+  _getRoleMeta(role)   { return UC_ROLE_META[role] || null; }
+
   _getPlayerByName(name) {
     return [...this.players.values()].find(
       p => p.name.toLowerCase() === name.toLowerCase()
@@ -276,8 +274,8 @@ class UndercoverEngine {
 
     const allowed = [
       'category','customWordA','customWordB','undercoverCount',
-      'includeBlank','clueTimeLimit','discussTime','voteTime',
-      'showCategoryToAll','allowSkipClue','revealRoleOnElim','maxRounds',
+      'includeBlank','clueTimeLimit','voteTime',
+      'showCategoryToAll','allowSkipClue','revealRoleOnElim','maxRounds','passThePhone',
     ];
 
     for (const [key, val] of Object.entries(newSettings)) {
@@ -346,10 +344,8 @@ class UndercoverEngine {
     // Pick word pair
     this._selectWordPair();
 
-    // Reset per-round state
-    this.clueOrder   = shuffle(this.getAlivePlayers().map(p => p.id));
-    this.clueIndex   = 0;
-    this.clues       = [];
+    // Reset per-round state — clues is now a Map for simultaneous submission
+    this.clues       = new Map(); // playerId → { playerId, playerName, clue, skipped, updatedAt }
     this.votes       = new Map();
     this.skipVotes   = new Set();
 
@@ -409,8 +405,10 @@ class UndercoverEngine {
 
     const durations = {
       [UC_PHASES.WORD_REVEAL]: 8000,
-      [UC_PHASES.DISCUSSION]:  this.settings.discussTime * 1000,
-      [UC_PHASES.VOTING]:      this.settings.voteTime * 1000,
+      // CLUE_GIVING: timer set separately via _startCluePhase
+      [UC_PHASES.VOTING]:      this.settings.voteTime > 0
+                                 ? this.settings.voteTime * 1000
+                                 : null,
       [UC_PHASES.VOTE_RESULT]: 6000,
       [UC_PHASES.BLANK_GUESS]: 30000,
     };
@@ -429,7 +427,7 @@ class UndercoverEngine {
     if (newPhase === UC_PHASES.WORD_REVEAL) {
       setTimeout(() => {
         if (this.phase === UC_PHASES.WORD_REVEAL) {
-          this._startClueTurn();
+          this._startCluePhase();
         }
       }, 8000);
     }
@@ -437,8 +435,9 @@ class UndercoverEngine {
 
   _onPhaseTimeout() {
     switch (this.phase) {
-      case UC_PHASES.DISCUSSION:
-        this._transitionTo(UC_PHASES.VOTING);
+      case UC_PHASES.CLUE_GIVING:
+        // Time's up — move to voting with whatever clues exist
+        this._endCluePhase();
         break;
       case UC_PHASES.VOTING:
         this._resolveVote();
@@ -447,7 +446,6 @@ class UndercoverEngine {
         this._checkWinCondition();
         break;
       case UC_PHASES.BLANK_GUESS:
-        // Blank ran out of time — they don't guess
         this._resolveBlankGuess(null);
         break;
       default:
@@ -461,113 +459,124 @@ class UndercoverEngine {
   }
 
   // ─────────────────────────────────────────────
-  // CLUE GIVING
+  // CLUE GIVING — simultaneous, any order, editable
   // ─────────────────────────────────────────────
 
-  _startClueTurn() {
-    this._clearClueTurnTimer();
-
-    // Skip dead players in clue order
-    while (
-      this.clueIndex < this.clueOrder.length &&
-      !this.players.get(this.clueOrder[this.clueIndex])?.alive
-    ) {
-      this.clueIndex++;
-    }
-
-    // All alive players have given clues → move to discussion
-    if (this.clueIndex >= this.clueOrder.length) {
-      this._transitionTo(UC_PHASES.DISCUSSION);
-      return;
-    }
-
+  /**
+   * Starts the clue phase. All alive players may submit/update their clue
+   * any time before the timer expires. No forced turn order.
+   */
+  _startCluePhase() {
+    this._clearPhaseTimer();
     this.phase = UC_PHASES.CLUE_GIVING;
-    const currentPlayerId = this.clueOrder[this.clueIndex];
-    const currentPlayer   = this.players.get(currentPlayerId);
 
     if (this.settings.clueTimeLimit > 0) {
-      this.clueEndTime = Date.now() + this.settings.clueTimeLimit * 1000;
-      this.clueTimer = setTimeout(() => {
-        // Time ran out — auto-skip
-        this._submitClueInternal(currentPlayerId, '', true);
-      }, this.settings.clueTimeLimit * 1000);
+      this.clueEndTime  = Date.now() + this.settings.clueTimeLimit * 1000;
+      this.phaseEndTime = this.clueEndTime;
+      this.phaseTimer   = setTimeout(() => this._endCluePhase(), this.settings.clueTimeLimit * 1000);
     } else {
-      this.clueEndTime = null;
+      // Unlimited — host ends manually or everyone submits
+      this.clueEndTime  = null;
+      this.phaseEndTime = null;
     }
 
-    this.onEvent('uc_clue_turn', {
-      phase:          UC_PHASES.CLUE_GIVING,
-      round:          this.round,
-      currentPlayerId,
-      currentPlayerName: currentPlayer?.name,
-      clueIndex:      this.clueIndex,
-      totalClues:     this.clueOrder.filter(id => this.players.get(id)?.alive).length,
-      clues:          this.clues,
-      clueEndTime:    this.clueEndTime,
-      phaseEndTime:   this.clueEndTime,
-    });
+    this.onEvent('uc_phase_change', this._buildPhasePayload(UC_PHASES.CLUE_GIVING));
   }
 
+  /**
+   * Ends clue phase and immediately opens voting.
+   */
+  _endCluePhase() {
+    if (this.phase !== UC_PHASES.CLUE_GIVING) return;
+    this._clearPhaseTimer();
+    this._log(`Clue phase ended. ${this.clues.size} player(s) submitted clues.`);
+    this._transitionTo(UC_PHASES.VOTING);
+  }
+
+  /**
+   * Submit or update a clue. Any alive player can call this any time
+   * during the clue phase. They can update their clue until the phase ends.
+   */
   submitClue(playerId, clue) {
     if (this.phase !== UC_PHASES.CLUE_GIVING) {
       return { success: false, error: 'Not the clue-giving phase.' };
     }
-    const currentTurnId = this.clueOrder[this.clueIndex];
-    if (playerId !== currentTurnId) {
-      return { success: false, error: 'It\'s not your turn to give a clue.' };
-    }
-
     const player = this.players.get(playerId);
     if (!player?.alive) return { success: false, error: 'You are not in the game.' };
 
-    const trimmedClue = (clue || '').trim();
-    if (!trimmedClue && !this.settings.allowSkipClue) {
-      return { success: false, error: 'You must give a clue.' };
+    const trimmed = (clue || '').trim();
+    if (!trimmed && !this.settings.allowSkipClue) {
+      return { success: false, error: 'You must enter a clue.' };
     }
 
-    return this._submitClueInternal(playerId, trimmedClue, false);
-  }
-
-  skipClue(playerId) {
-    if (!this.settings.allowSkipClue) {
-      return { success: false, error: 'Skipping clues is not allowed in this game.' };
-    }
-    if (this.phase !== UC_PHASES.CLUE_GIVING) {
-      return { success: false, error: 'Not the clue-giving phase.' };
-    }
-    if (playerId !== this.clueOrder[this.clueIndex]) {
-      return { success: false, error: 'It\'s not your turn.' };
-    }
-    return this._submitClueInternal(playerId, '', true);
-  }
-
-  _submitClueInternal(playerId, clue, skipped) {
-    this._clearClueTurnTimer();
-
-    const player = this.players.get(playerId);
-    if (player) player.hasGivenClue = true;
-
+    const isUpdate = this.clues.has(playerId);
     const entry = {
       playerId,
-      playerName: player?.name || '?',
-      clue:       skipped ? null : clue,
-      skipped,
-      round:      this.round,
+      playerName: player.name,
+      clue:       trimmed || null,
+      skipped:    !trimmed,
+      updatedAt:  Date.now(),
     };
-    this.clues.push(entry);
-    this._log(skipped
-      ? `${entry.playerName} passed their clue.`
-      : `${entry.playerName} gave clue: "${clue}".`
-    );
+    this.clues.set(playerId, entry);
+    player.hasGivenClue = true;
 
-    this.onEvent('uc_clue_submitted', {
-      entry,
-      clues: this.clues,
+    if (!isUpdate) {
+      this._log(trimmed
+        ? `${player.name} gave clue: "${trimmed}".`
+        : `${player.name} passed their clue.`
+      );
+    } else {
+      this._log(`${player.name} updated their clue to: "${trimmed || '(pass)'}".`);
+    }
+
+    this._broadcastClueState();
+    this._checkAllCluesIn();
+    return { success: true, isUpdate };
+  }
+
+  /**
+   * Pass/skip clue (explicit skip button).
+   */
+  skipClue(playerId) {
+    if (!this.settings.allowSkipClue) {
+      return { success: false, error: 'Skipping is not allowed in this game.' };
+    }
+    return this.submitClue(playerId, '');
+  }
+
+  /**
+   * Broadcast the current clue board to all players.
+   * Clues are sent as an ordered array (by submission time).
+   */
+  _broadcastClueState() {
+    this.onEvent('uc_clue_update', {
+      clues:          this._getCluesArray(),
+      submittedCount: this.clues.size,
+      totalAlive:     this.getAlivePlayers().length,
+      phaseEndTime:   this.phaseEndTime,
     });
+  }
 
-    this.clueIndex++;
-    setTimeout(() => this._startClueTurn(), 800);
-    return { success: true };
+  /**
+   * If all alive players have submitted clues, auto-advance to voting.
+   * (Only when all have clued — not just when timer runs out.)
+   */
+  _checkAllCluesIn() {
+    const alive = this.getAlivePlayers();
+    if (alive.length === 0) return;
+    const allIn = alive.every(p => this.clues.has(p.id));
+    if (allIn) {
+      // Small delay so the last clue renders before transition
+      this._clearPhaseTimer();
+      setTimeout(() => {
+        if (this.phase === UC_PHASES.CLUE_GIVING) this._endCluePhase();
+      }, 1500);
+    }
+  }
+
+  /** Returns clues as a sorted array for display (submission order). */
+  _getCluesArray() {
+    return [...this.clues.values()].sort((a, b) => a.updatedAt - b.updatedAt);
   }
 
   _clearClueTurnTimer() {
@@ -763,7 +772,7 @@ class UndercoverEngine {
 
     if (correct) {
       if (isUndercover) {
-        this._endGame('undercover', `${guesser?.name} (Undercover) correctly guessed the civilian word "${this.wordA}"! Undercover wins!`);
+        this._endGame('undercover', `${guesser?.name} (Impersonator) correctly guessed the civilian word "${this.wordA}"! Impersonator wins!`);
       } else {
         this._endGame('blank', `${guesser?.name} (Blank) correctly guessed the civilian word "${this.wordA}"! Blank wins!`);
       }
@@ -796,7 +805,7 @@ class UndercoverEngine {
 
     // Undercovers win: outnumber or equal civilians
     if (aliveUndercovers.length >= aliveCivilians.length) {
-      this._endGame('undercover', 'Undercover agents now control the group. Undercover wins!');
+      this._endGame('undercover', 'Impersonators now outnumber civilians. Impersonator wins!');
       return;
     }
 
@@ -842,34 +851,37 @@ class UndercoverEngine {
   }
 
   // ─────────────────────────────────────────────
-  // HOST: ADVANCE CLUE PHASE MANUALLY
+  // HOST CONTROLS (mid-game)
   // ─────────────────────────────────────────────
 
   /**
-   * Host can force-advance the clue timer (useful when clueTimeLimit=0).
+   * Host ends the clue phase early and moves to voting.
+   * Useful when clueTimeLimit=0 or host wants to skip remaining time.
    */
-  hostAdvanceClue(requesterId) {
+  hostEndClues(requesterId) {
     if (requesterId !== this.hostId) {
-      return { success: false, error: 'Only the host can advance the clue turn.' };
+      return { success: false, error: 'Only the host can end the clue phase.' };
     }
     if (this.phase !== UC_PHASES.CLUE_GIVING) {
-      return { success: false, error: 'Not in clue-giving phase.' };
+      return { success: false, error: 'Not in the clue phase.' };
     }
-    const currentId = this.clueOrder[this.clueIndex];
-    return this._submitClueInternal(currentId, '', true);
+    this._endCluePhase();
+    return { success: true };
   }
 
   /**
-   * Host can force-advance to voting from discussion.
+   * Host ends voting early and resolves immediately.
+   * Useful when voteTime=0 or host wants to skip remaining time.
    */
-  hostStartVote(requesterId) {
+  hostEndVote(requesterId) {
     if (requesterId !== this.hostId) {
-      return { success: false, error: 'Only the host can start the vote early.' };
+      return { success: false, error: 'Only the host can end the vote.' };
     }
-    if (this.phase !== UC_PHASES.DISCUSSION) {
-      return { success: false, error: 'Can only start vote during discussion.' };
+    if (this.phase !== UC_PHASES.VOTING) {
+      return { success: false, error: 'Not in the voting phase.' };
     }
-    this._transitionTo(UC_PHASES.VOTING);
+    this._clearPhaseTimer();
+    this._resolveVote();
     return { success: true };
   }
 
@@ -937,11 +949,12 @@ class UndercoverEngine {
       categoryLabel:   (this.settings.showCategoryToAll || this.phase === UC_PHASES.GAME_OVER)
                          ? this.categoryLabel : null,
 
-      // Clue state
-      clues:           this.clues,
-      currentClueTurnId: this.phase === UC_PHASES.CLUE_GIVING
-                          ? this.clueOrder[this.clueIndex] : null,
-      clueEndTime:     this.clueEndTime,
+      // Clue state — send as sorted array, safe to show everyone
+      clues:           this._getCluesArray(),
+      submittedCount:  this.clues.size,
+      totalAlive:      this.getAlivePlayers().length,
+      myClue:          this.clues.get(playerId) || null,
+      clueEndTime:     this.phaseEndTime,
 
       // Timer
       phaseEndTime:    this.phaseEndTime,
@@ -956,7 +969,6 @@ class UndercoverEngine {
         allowSkipClue:       this.settings.allowSkipClue,
         revealRoleOnElim:    this.settings.revealRoleOnElim,
         showCategoryToAll:   this.settings.showCategoryToAll,
-        discussTime:         this.settings.discussTime,
         voteTime:            this.settings.voteTime,
       },
 
@@ -1007,8 +1019,9 @@ class UndercoverEngine {
       round:          this.round,
       phaseEndTime:   this.phaseEndTime,
       alivePlayers:   this.getAlivePlayers().map(p => ({ id: p.id, name: p.name })),
-      clues:          this.clues,
-      currentClueTurnId: phase === UC_PHASES.CLUE_GIVING ? this.clueOrder[this.clueIndex] : null,
+      clues:          this._getCluesArray(),
+      submittedCount: this.clues.size,
+      totalAlive:     this.getAlivePlayers().length,
     };
   }
 

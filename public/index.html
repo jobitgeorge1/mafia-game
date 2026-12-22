@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Game Night — Mafia &amp; Undercover</title>
+  <title>Game Night — Mafia &amp; Impersonator</title>
   <link rel="stylesheet" href="/css/main.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -35,7 +35,7 @@
         </button>
         <button class="game-pick-btn" id="pick-undercover" data-game="undercover">
           <span class="gp-emoji">🕵️</span>
-          <span class="gp-name">Undercover</span>
+          <span class="gp-name">Impersonator</span>
           <span class="gp-desc">Words &amp; Deduction</span>
         </button>
       </div>
@@ -86,10 +86,10 @@
           <button class="btn btn-secondary" id="btn-join">Join Game</button>
         </div>
 
-        <!-- Undercover: Create Room -->
+        <!-- Impersonator: Create Room -->
         <div class="card uc-card" id="uc-card-create">
           <h2>Create Room</h2>
-          <p>Start an Undercover game for 3–12 players.</p>
+          <p>Start an Impersonator game for 3–12 players.</p>
           <div class="form-group">
             <label for="uc-create-name">Your Name</label>
             <input
@@ -103,7 +103,7 @@
           <button class="btn btn-secondary" id="uc-btn-create">Create Game</button>
         </div>
 
-        <!-- Undercover: Join Room -->
+        <!-- Impersonator: Join Room -->
         <div class="card uc-card" id="uc-card-join">
           <h2>Join Room</h2>
           <p>Enter a room code to join an existing game.</p>
@@ -161,12 +161,12 @@
               <li>9–12 players → 3 Mafia</li>
             </ul>
           </div>
-          <!-- Undercover Rules -->
+          <!-- Impersonator Rules -->
           <div id="rules-undercover" class="hidden">
             <h3>Roles</h3>
             <ul class="role-list">
               <li><span class="role-badge uc-civilian">👤 Civilian</span> You have the real word. Give hints without making it obvious.</li>
-              <li><span class="role-badge uc-undercover">🕵️ Undercover</span> You have a <em>similar but different</em> word. Blend in — don't get caught!</li>
+              <li><span class="role-badge uc-undercover">🕵️ Impersonator</span> You have a <em>similar but different</em> word. Blend in — don't get caught!</li>
               <li><span class="role-badge uc-blank">❓ Blank</span> You have <em>no word</em>. Listen carefully and bluff your way through.</li>
             </ul>
             <h3>Phases</h3>
@@ -175,12 +175,12 @@
               <li><strong>Clue Giving</strong> — Players take turns giving exactly one one-word clue.</li>
               <li><strong>Discussion</strong> — Open discussion to find the imposters.</li>
               <li><strong>Vote</strong> — Vote to eliminate the most suspicious player.</li>
-              <li><strong>Blank Guess</strong> — If the Blank (or last Undercover) is eliminated, they get one chance to guess the civilian word and steal the win.</li>
+              <li><strong>Blank Guess</strong> — If the Blank (or last Impersonator) is eliminated, they get one chance to guess the civilian word and steal the win.</li>
             </ol>
             <h3>Win Conditions</h3>
             <ul>
-              <li>🏆 <strong>Civilians</strong> win when all Undercovers and Blanks are eliminated.</li>
-              <li>🕵️ <strong>Undercover</strong> wins when they outnumber civilians, or correctly guess the civilian word when eliminated last.</li>
+              <li>🏆 <strong>Civilians</strong> win when all Impersonators and Blanks are eliminated.</li>
+              <li>🕵️ <strong>Impersonator</strong> wins when they outnumber civilians, or correctly guess the civilian word when eliminated last.</li>
               <li>❓ <strong>Blank</strong> wins by correctly guessing the civilian word when eliminated, or being the last one standing.</li>
             </ul>
           </div>
@@ -359,6 +359,48 @@
   </div><!-- /screen-game -->
 
   <!-- ═══════════════════════════════════════════
+       GLOBAL: Pass-the-Phone word reveal overlay
+       Shown in single-device mode: each player
+       privately sees their word then passes on.
+  ═══════════════════════════════════════════ -->
+  <div id="ptp-overlay" class="ptp-overlay hidden" role="dialog" aria-modal="true">
+    <div class="ptp-box">
+      <!-- Step 1: "Hand to player" prompt -->
+      <div id="ptp-step-hand" class="ptp-step">
+        <p class="ptp-pass-prompt">Hand the phone to</p>
+        <h2 class="ptp-player-name" id="ptp-player-name">—</h2>
+        <p class="ptp-instruction">Cover the screen, then press when they're ready.</p>
+        <button class="btn btn-primary btn-lg" id="ptp-btn-ready">I'm Ready 👀</button>
+      </div>
+      <!-- Step 2: Private word reveal -->
+      <div id="ptp-step-reveal" class="ptp-step hidden">
+        <p class="ptp-your-role-label">You are</p>
+        <div class="ptp-role-badge" id="ptp-role-badge">👤 Civilian</div>
+        <div class="ptp-word-box" id="ptp-word-box">
+          <p class="ptp-word-label">Your secret word</p>
+          <p class="ptp-word" id="ptp-word">???</p>
+          <p class="ptp-word-hint" id="ptp-word-hint"></p>
+        </div>
+        <p class="ptp-lock-hint">Memorise it. Don't show anyone.</p>
+        <button class="btn btn-primary btn-lg" id="ptp-btn-lock">Got it — Lock 🔒</button>
+      </div>
+      <!-- Step 3: Locked / pass -->
+      <div id="ptp-step-locked" class="ptp-step hidden">
+        <p class="ptp-lock-icon">🔒</p>
+        <p class="ptp-lock-msg">Word hidden. Pass the phone to the next player.</p>
+        <button class="btn btn-primary" id="ptp-btn-next">Next Player ➡️</button>
+      </div>
+      <!-- Step 4: All done — start game -->
+      <div id="ptp-step-done" class="ptp-step hidden">
+        <p class="ptp-lock-icon">🎮</p>
+        <p class="ptp-lock-msg">Everyone has seen their word!</p>
+        <p class="ptp-instruction">Put the phone where everyone can see it and start playing.</p>
+        <button class="btn btn-primary btn-lg" id="ptp-btn-start-play">Start Playing!</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════
        GLOBAL: Toast notifications
   ═══════════════════════════════════════════ -->
   <div id="toast-container" aria-live="assertive" aria-atomic="true"></div>
@@ -381,7 +423,7 @@
   </div>
 
   <!-- ═══════════════════════════════════════════
-       SCREEN: Undercover Lobby
+       SCREEN: Impersonator Lobby
   ═══════════════════════════════════════════ -->
   <div id="screen-uc-lobby" class="screen">
     <div class="lobby-header">
@@ -391,7 +433,7 @@
         <button class="btn btn-ghost btn-sm" id="uc-btn-copy-code" title="Copy room code">📋</button>
       </div>
       <div class="lobby-meta">
-        <span class="uc-game-badge">🕵️ Undercover</span>
+        <span class="uc-game-badge">🕵️ Impersonator</span>
         <span id="uc-lobby-player-count">0 / 12 players</span>
       </div>
     </div>
@@ -418,12 +460,12 @@
           <div class="setting-row" id="uc-custom-words-row" style="display:none">
             <label>Custom Word A (Civilian)</label>
             <input type="text" id="uc-custom-word-a" class="uc-input" placeholder="e.g. Pizza" maxlength="40" />
-            <label style="margin-top:8px">Custom Word B (Undercover)</label>
+            <label style="margin-top:8px">Custom Word B (Impersonator)</label>
             <input type="text" id="uc-custom-word-b" class="uc-input" placeholder="e.g. Flatbread" maxlength="40" />
           </div>
 
           <div class="setting-row">
-            <label>Undercover Players</label>
+            <label>Impersonator Players</label>
             <div class="setting-toggle-group" id="uc-undercover-count-group">
               <button class="stg-btn active" data-val="1">1</button>
               <button class="stg-btn" data-val="2">2</button>
@@ -439,31 +481,24 @@
           </div>
 
           <div class="setting-row">
-            <label>Clue Timer</label>
+            <label>Clue Timer <span class="setting-hint">(whole round, not per player)</span></label>
             <div class="setting-toggle-group" id="uc-clue-time-group">
               <button class="stg-btn" data-val="30">30s</button>
               <button class="stg-btn active" data-val="60">60s</button>
               <button class="stg-btn" data-val="90">90s</button>
-              <button class="stg-btn" data-val="0">None</button>
-            </div>
-          </div>
-
-          <div class="setting-row">
-            <label>Discussion Time</label>
-            <div class="setting-toggle-group" id="uc-discuss-time-group">
-              <button class="stg-btn" data-val="60">60s</button>
-              <button class="stg-btn active" data-val="90">90s</button>
               <button class="stg-btn" data-val="120">2m</button>
-              <button class="stg-btn" data-val="180">3m</button>
+              <button class="stg-btn" data-val="0">∞ Unlimited</button>
             </div>
           </div>
 
           <div class="setting-row">
-            <label>Vote Time</label>
+            <label>Vote Timer</label>
             <div class="setting-toggle-group" id="uc-vote-time-group">
               <button class="stg-btn" data-val="30">30s</button>
               <button class="stg-btn active" data-val="45">45s</button>
               <button class="stg-btn" data-val="60">60s</button>
+              <button class="stg-btn" data-val="90">90s</button>
+              <button class="stg-btn" data-val="0">∞ Unlimited</button>
             </div>
           </div>
 
@@ -486,6 +521,14 @@
             <label>Max Rounds <span style="color:var(--text-muted)">(0 = unlimited)</span></label>
             <input type="number" id="uc-max-rounds" class="uc-input" value="0" min="0" max="20" style="width:80px" />
           </div>
+
+          <div class="setting-row">
+            <label>📱 Pass-the-Phone Mode <span class="setting-hint">(one device, players take turns)</span></label>
+            <div class="setting-toggle-group" id="uc-pass-phone-group">
+              <button class="stg-btn active" data-val="false">Off</button>
+              <button class="stg-btn" data-val="true">On</button>
+            </div>
+          </div>
         </div>
 
         <!-- Viewer settings (non-host) -->
@@ -497,6 +540,7 @@
         <div class="lobby-actions">
           <button class="btn btn-primary btn-lg" id="uc-btn-start" disabled>Start Game</button>
           <button class="btn btn-ghost" id="uc-btn-leave-lobby">Leave</button>
+          <button class="btn btn-danger btn-sm hidden" id="uc-btn-cancel-lobby" title="Disband this room">🗑 Cancel Room</button>
         </div>
         <p class="host-note" id="uc-host-note"></p>
       </div>
@@ -504,7 +548,7 @@
   </div>
 
   <!-- ═══════════════════════════════════════════
-       SCREEN: Undercover Game Board
+       SCREEN: Impersonator Game Board
   ═══════════════════════════════════════════ -->
   <div id="screen-uc-game" class="screen">
 
@@ -528,6 +572,8 @@
           <span class="uc-word-pill-label">Your Word</span>
           <span class="uc-word-pill-value" id="uc-word-value">???</span>
         </div>
+        <button class="btn btn-ghost btn-sm uc-leave-btn" id="uc-btn-leave-game" title="Leave game">🚪 Leave</button>
+        <button class="btn btn-danger btn-sm uc-leave-btn hidden" id="uc-btn-cancel-game" title="Cancel game for everyone">✕ Cancel</button>
       </div>
     </header>
 
@@ -556,37 +602,34 @@
         <div class="phase-panel" id="uc-panel-clue-giving">
           <div class="phase-header">
             <h2>💬 Give Your Clue</h2>
-            <p id="uc-clue-instruction">Players take turns giving one clue. Don't say your word directly!</p>
+            <p id="uc-clue-instruction">Everyone gives one clue at the same time. Submit whenever you're ready — you can update it until time runs out.</p>
           </div>
+          <div class="uc-clue-progress" id="uc-clue-progress"></div>
           <div class="uc-clue-board" id="uc-clue-board"></div>
-          <div class="uc-clue-input-area" id="uc-clue-input-area"></div>
+          <div class="uc-clue-my-input" id="uc-clue-my-input">
+            <!-- Populated by JS: input field + submit + skip -->
+          </div>
           <div class="uc-host-controls hidden" id="uc-host-controls">
-            <button class="btn btn-ghost btn-sm" id="uc-btn-host-advance">⏭ Skip Current Player</button>
+            <button class="btn btn-danger btn-sm" id="uc-btn-host-end-clues">⏭ End Clue Phase &amp; Start Voting</button>
           </div>
         </div>
 
-        <!-- Phase: Discussion -->
-        <div class="phase-panel" id="uc-panel-discussion">
-          <div class="phase-header">
-            <h2>🗣️ Open Discussion</h2>
-            <p>Debate who you think the Undercover is. Use the chat!</p>
-          </div>
-          <div class="uc-clue-board-readonly" id="uc-discussion-clues"></div>
-          <div class="uc-host-vote-btn hidden" id="uc-host-vote-btn">
-            <button class="btn btn-danger" id="uc-btn-host-start-vote">Start Vote Early</button>
-          </div>
-        </div>
+        <!-- Phase: Discussion removed — voting opens immediately after clues -->
 
         <!-- Phase: Voting -->
         <div class="phase-panel" id="uc-panel-voting">
           <div class="phase-header">
             <h2>🗳️ Cast Your Vote</h2>
-            <p>Who do you think is the Undercover? Majority needed to eliminate.</p>
+            <p>You can vote and change your vote any time before the timer ends.</p>
           </div>
+          <div class="uc-clue-board-readonly" id="uc-voting-clues"></div>
           <div class="vote-tally-bar" id="uc-vote-tally-bar"></div>
           <div class="vote-action-area" id="uc-vote-action-area"></div>
           <div class="vote-skip-area">
             <button class="btn btn-ghost" id="uc-btn-vote-skip">Skip — No Elimination</button>
+          </div>
+          <div class="uc-host-vote-btn hidden" id="uc-host-vote-btn">
+            <button class="btn btn-danger btn-sm" id="uc-btn-host-end-vote">⏭ End Voting Now</button>
           </div>
         </div>
 
