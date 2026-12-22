@@ -1903,3 +1903,278 @@ body.game-undercover .home-cards .card.uc-card    { display: flex; }
   opacity: 0.7;
 }
 .ptp-peek-btn:hover { opacity: 1; }
+
+/* ════════════════════════════════════════════════
+   IMPERSONATOR ROLE REVEAL — modal & word card
+   Must be visually unmistakable vs Civilian.
+════════════════════════════════════════════════ */
+
+/* ── Modal: Impersonator ── */
+.reveal-impersonator-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  background: linear-gradient(135deg, rgba(155,109,255,0.18), rgba(155,109,255,0.08));
+  border: 2px solid rgba(155,109,255,0.5);
+  border-radius: var(--radius-lg, 14px);
+  padding: 20px 24px 16px;
+  width: 100%;
+  margin-bottom: 14px;
+}
+.reveal-imp-emoji { font-size: 2.4rem; line-height: 1; }
+.reveal-imp-title {
+  font-family: var(--font-display, 'Cinzel', serif);
+  font-size: 1.3rem;
+  font-weight: 700;
+  color: var(--uc-undercover-color, #9b6dff);
+  text-align: center;
+  letter-spacing: .04em;
+  margin: 0;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+
+.reveal-imp-word-block {
+  background: rgba(155,109,255,0.1);
+  border: 2px solid rgba(155,109,255,0.4);
+  border-radius: var(--radius-lg, 14px);
+  padding: 14px 20px;
+  width: 100%;
+  text-align: center;
+  margin-bottom: 12px;
+}
+.reveal-imp-word-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--uc-undercover-color, #9b6dff);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  margin: 0 0 8px;
+}
+.reveal-imp-word {
+  font-family: var(--font-display, 'Cinzel', serif);
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--text-primary, #fff);
+  margin: 0;
+  letter-spacing: .02em;
+}
+.reveal-imp-category {
+  font-size: 0.75rem;
+  color: var(--text-muted, #8899aa);
+  margin: 6px 0 0;
+}
+
+.reveal-imp-rules {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.reveal-imp-rule {
+  font-size: 0.84rem;
+  color: var(--text-secondary, #ccd);
+  margin: 0;
+  padding: 7px 12px;
+  background: rgba(0,0,0,0.2);
+  border-radius: 8px;
+  line-height: 1.5;
+}
+
+/* ── Modal: Civilian ── */
+.reveal-civilian-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  background: linear-gradient(135deg, rgba(74,158,255,0.12), rgba(74,158,255,0.05));
+  border: 1px solid rgba(74,158,255,0.3);
+  border-radius: var(--radius-lg, 14px);
+  padding: 16px 24px 12px;
+  width: 100%;
+  margin-bottom: 12px;
+}
+.reveal-civ-emoji { font-size: 2rem; line-height: 1; }
+.reveal-civ-title {
+  font-family: var(--font-display, 'Cinzel', serif);
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--uc-civilian-color, #4a9eff);
+  margin: 0;
+}
+.reveal-civ-word-block {
+  background: var(--bg-raised, #12131f);
+  border: 1px solid var(--border-light, rgba(255,255,255,0.08));
+  border-radius: var(--radius-lg, 14px);
+  padding: 14px 20px;
+  width: 100%;
+  text-align: center;
+  margin-bottom: 10px;
+}
+.reveal-civ-word-label {
+  font-size: 0.72rem;
+  color: var(--text-muted, #8899aa);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  margin: 0 0 8px;
+}
+.reveal-civ-word {
+  font-family: var(--font-display, 'Cinzel', serif);
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--text-primary, #fff);
+  margin: 0;
+}
+
+/* ── Word card: Impersonator ── */
+.uc-word-card.undercover-card {
+  border-color: var(--uc-undercover-color, #9b6dff);
+  box-shadow: 0 0 32px rgba(155,109,255,0.25), inset 0 0 40px rgba(155,109,255,0.07);
+  background: linear-gradient(160deg, rgba(155,109,255,0.12) 0%, var(--bg-card,#1a1b2e) 60%);
+}
+.wc-imp-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(155,109,255,0.3);
+  width: 100%;
+  margin-bottom: 12px;
+}
+.wc-role-emoji { font-size: 2rem; }
+.wc-imp-role-label {
+  font-family: var(--font-display, 'Cinzel', serif);
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--uc-undercover-color, #9b6dff);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.wc-imp-word-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 14px;
+}
+.wc-imp-word-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--uc-undercover-color, #9b6dff);
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  margin: 0;
+  background: rgba(155,109,255,0.15);
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+.wc-imp-word {
+  color: var(--text-primary, #fff) !important;
+  text-shadow: 0 0 20px rgba(155,109,255,0.4);
+}
+.wc-imp-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.wc-imp-warn {
+  font-size: 0.82rem;
+  color: var(--text-secondary, #ccd);
+  margin: 0;
+  padding: 6px 10px;
+  background: rgba(155,109,255,0.08);
+  border-left: 3px solid var(--uc-undercover-color, #9b6dff);
+  border-radius: 0 6px 6px 0;
+  line-height: 1.5;
+}
+
+/* ── Pass-the-phone: Impersonator overrides ── */
+.ptp-role-badge.ptp-role-imp-large {
+  font-size: 1rem;
+  padding: 10px 20px;
+  background: rgba(155,109,255,0.2);
+  border: 2px solid rgba(155,109,255,0.5);
+  color: var(--uc-undercover-color, #9b6dff);
+  letter-spacing: .04em;
+}
+.ptp-word-box--imp {
+  background: rgba(155,109,255,0.1) !important;
+  border-color: rgba(155,109,255,0.5) !important;
+  border-width: 2px !important;
+}
+.ptp-word-box--imp .ptp-word-label {
+  color: var(--uc-undercover-color, #9b6dff) !important;
+  font-weight: 700;
+}
+
+/* ════════════════════════════════════════════════
+   LOCAL CARD — settings accordion
+════════════════════════════════════════════════ */
+.uc-local-card {
+  /* Allow card to grow taller when accordion is open */
+  max-height: none;
+}
+
+.local-settings-details {
+  margin: 12px 0 14px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border-light, rgba(255,255,255,0.08));
+  overflow: hidden;
+}
+
+.local-settings-summary {
+  cursor: pointer;
+  padding: 10px 14px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-secondary, #ccd);
+  background: var(--bg-raised, #12131f);
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.local-settings-summary::-webkit-details-marker { display: none; }
+.local-settings-summary::after {
+  content: '▾';
+  margin-left: auto;
+  font-size: 0.75rem;
+  transition: transform .2s;
+}
+details[open] .local-settings-summary::after {
+  transform: rotate(-180deg);
+}
+.local-settings-summary:hover {
+  background: rgba(255,255,255,0.04);
+}
+
+.local-settings-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--bg-card, #1a1b2e);
+}
+
+.local-setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.local-setting-row > label {
+  font-size: 0.8rem;
+  color: var(--text-muted, #8899aa);
+  font-weight: 500;
+}
+.local-setting-row .uc-input {
+  font-size: 0.88rem;
+  padding: 7px 10px;
+}
+.local-setting-row .setting-toggle-group {
+  flex-wrap: wrap;
+}

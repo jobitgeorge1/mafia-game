@@ -493,6 +493,11 @@ function registerUndercoverHandlers(io, roomManager) {
       }
     });
 
+    // ── GET CATEGORIES (for local/pass-the-phone setup screen) ──
+    socket.on('uc_get_categories', () => {
+      socket.emit('uc_categories', { categories: getCategoryList() });
+    });
+
     // ── LOCAL START (pass-the-phone single device) ───────────
     // Client sends all player names; server creates room, assigns roles,
     // and returns the full ordered word-reveal list to this single socket.
@@ -509,21 +514,15 @@ function registerUndercoverHandlers(io, roomManager) {
         const code   = createUcRoom(io, roomManager);
         const engine = getUcRoom(store, code);
 
-        // Apply any settings from the local setup screen
+        // Apply settings from the local setup screen
         if (settings) {
           // Temporarily set hostId to bypass the host-check in updateSettings
           engine.hostId = '__local__';
           engine.updateSettings('__local__', { ...settings });
-          // Force passThePhone and manual timers for local games
-          engine.settings.passThePhone  = true;
-          engine.settings.clueTimeLimit = 0;
-          engine.settings.voteTime      = 0;
           engine.hostId = null; // will be set properly below
-        } else {
-          engine.settings.passThePhone  = true;
-          engine.settings.clueTimeLimit = 0;
-          engine.settings.voteTime      = 0;
         }
+        // Always force passThePhone on for local games
+        engine.settings.passThePhone = true;
 
         // Add all players under the host's single socket
         const playerIds = [];

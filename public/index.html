@@ -104,17 +104,91 @@
         </div>
 
         <!-- Impersonator: One Phone (Pass-the-Phone) -->
-        <div class="card uc-card" id="uc-card-local">
+        <div class="card uc-card uc-local-card" id="uc-card-local">
           <div class="card-badge-row"><span class="card-mode-badge">📱 One Phone</span></div>
           <h2>Pass-the-Phone</h2>
           <p>No other devices needed — everyone plays on this one phone.</p>
+
+          <!-- Player names -->
           <div class="form-group">
-            <label>Player Names <span class="setting-hint">(3–12 players)</span></label>
-            <div id="uc-local-name-list" class="uc-local-name-list">
-              <!-- rows injected by JS -->
-            </div>
+            <label>Player Names <span class="setting-hint">(3–12)</span></label>
+            <div id="uc-local-name-list" class="uc-local-name-list"></div>
             <button class="btn btn-ghost btn-sm" id="uc-local-add-player" style="margin-top:8px">+ Add Player</button>
           </div>
+
+          <!-- Settings accordion -->
+          <details class="local-settings-details" id="uc-local-settings-details">
+            <summary class="local-settings-summary">⚙️ Game Settings</summary>
+            <div class="local-settings-body">
+
+              <div class="local-setting-row">
+                <label for="uc-local-category">Word Category</label>
+                <select id="uc-local-category" class="uc-select">
+                  <option value="random">🎲 Random (any category)</option>
+                  <!-- populated by JS -->
+                </select>
+              </div>
+
+              <div class="local-setting-row" id="uc-local-custom-row" style="display:none">
+                <label>Custom Words</label>
+                <input type="text" id="uc-local-word-a" class="uc-input" placeholder="Civilian word (e.g. Pizza)" maxlength="40" />
+                <input type="text" id="uc-local-word-b" class="uc-input" style="margin-top:6px" placeholder="Impersonator clue word (e.g. Flatbread)" maxlength="40" />
+              </div>
+
+              <div class="local-setting-row">
+                <label>Impersonators</label>
+                <div class="setting-toggle-group" id="uc-local-imp-count">
+                  <button class="stg-btn active" data-val="1">1</button>
+                  <button class="stg-btn" data-val="2">2</button>
+                </div>
+              </div>
+
+              <div class="local-setting-row">
+                <label>Include Blank (no word)</label>
+                <div class="setting-toggle-group" id="uc-local-blank">
+                  <button class="stg-btn active" data-val="false">Off</button>
+                  <button class="stg-btn" data-val="true">On</button>
+                </div>
+              </div>
+
+              <div class="local-setting-row">
+                <label>Clue Timer <span class="setting-hint">(whole round)</span></label>
+                <div class="setting-toggle-group" id="uc-local-clue-time">
+                  <button class="stg-btn" data-val="30">30s</button>
+                  <button class="stg-btn active" data-val="60">60s</button>
+                  <button class="stg-btn" data-val="90">90s</button>
+                  <button class="stg-btn" data-val="120">2m</button>
+                  <button class="stg-btn" data-val="0">∞</button>
+                </div>
+              </div>
+
+              <div class="local-setting-row">
+                <label>Vote Timer</label>
+                <div class="setting-toggle-group" id="uc-local-vote-time">
+                  <button class="stg-btn" data-val="30">30s</button>
+                  <button class="stg-btn active" data-val="45">45s</button>
+                  <button class="stg-btn" data-val="60">60s</button>
+                  <button class="stg-btn" data-val="90">90s</button>
+                  <button class="stg-btn" data-val="0">∞</button>
+                </div>
+              </div>
+
+              <div class="local-setting-row">
+                <label>Max Rounds <span class="setting-hint">(0 = unlimited)</span></label>
+                <input type="number" id="uc-local-max-rounds" class="uc-input" value="0" min="0" max="20" style="width:70px" />
+              </div>
+
+              <div class="local-setting-row">
+                <label>Reveal role when eliminated</label>
+                <div class="setting-toggle-group" id="uc-local-reveal-role">
+                  <button class="stg-btn active" data-val="true">Yes</button>
+                  <button class="stg-btn" data-val="false">No</button>
+                </div>
+              </div>
+
+            </div><!-- /local-settings-body -->
+          </details>
+
           <div id="uc-local-error" class="error-banner hidden"></div>
           <button class="btn btn-primary" id="uc-local-btn-start">Start Game 🎮</button>
         </div>

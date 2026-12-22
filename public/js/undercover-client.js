@@ -153,23 +153,118 @@ function bindUcHomeEvents() {
 const MAX_LOCAL_PLAYERS = 12;
 const MIN_LOCAL_PLAYERS = 3;
 
+// Local settings state — mirrors what will be sent to server
+const LocalSettings = {
+  category:        'random',
+  customWordA:     '',
+  customWordB:     '',
+  undercoverCount: 1,
+  includeBlank:    false,
+  clueTimeLimit:   60,
+  voteTime:        45,
+  maxRounds:       0,
+  revealRoleOnElim: true,
+};
+
 function bindUcLocalEvents() {
-  // Seed with 3 blank name inputs
   initLocalNameList();
 
-  qs('#uc-local-add-player')?.addEventListener('click', () => {
-    addLocalPlayerRow();
+  // Fetch category list from server as soon as socket is ready
+  const fetchCategories = () => {
+    const s = getSocket();
+    if (!s?.connected) { setTimeout(fetchCategories, 300); return; }
+    s.emit('uc_get_categories');
+  };
+  setTimeout(fetchCategories, 100);
+
+  // Add player button
+  qs('#uc-local-add-player')?.addEventListener('click', addLocalPlayerRow);
+
+  // Category select
+  qs('#uc-local-category')?.addEventListener('change', e => {
+    LocalSettings.category = e.target.value;
+    const isCustom = e.target.value === 'custom';
+    const row = qs('#uc-local-custom-row');
+    if (row) row.style.display = isCustom ? '' : 'none';
   });
 
+  // Custom word inputs
+  let customDebounce;
+  ['#uc-local-word-a', '#uc-local-word-b'].forEach(sel => {
+    qs(sel)?.addEventListener('input', () => {
+      clearTimeout(customDebounce);
+      customDebounce = setTimeout(() => {
+        LocalSettings.customWordA = qs('#uc-local-word-a')?.value?.trim() || '';
+        LocalSettings.customWordB = qs('#uc-local-word-b')?.value?.trim() || '';
+      }, 400);
+    });
+  });
+
+  // Toggle groups
+  [
+    ['#uc-local-imp-count',   'undercoverCount', v => parseInt(v)],
+    ['#uc-local-blank',       'includeBlank',    v => v === 'true'],
+    ['#uc-local-clue-time',   'clueTimeLimit',   v => parseInt(v)],
+    ['#uc-local-vote-time',   'voteTime',        v => parseInt(v)],
+    ['#uc-local-reveal-role', 'revealRoleOnElim',v => v === 'true'],
+  ].forEach(([groupSel, key, parse]) => {
+    qs(groupSel)?.addEventListener('click', e => {
+      const btn = e.target.closest('.stg-btn');
+      if (!btn) return;
+      qs(groupSel).querySelectorAll('.stg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      LocalSettings[key] = parse(btn.dataset.val);
+    });
+  });
+
+  // Max rounds
+  let roundsDebounce;
+  qs('#uc-local-max-rounds')?.addEventListener('input', e => {
+    clearTimeout(roundsDebounce);
+    roundsDebounce = setTimeout(() => {
+      LocalSettings.maxRounds = Math.max(0, Math.min(20, parseInt(e.target.value) || 0));
+    }, 400);
+  });
+
+  // Start button
   qs('#uc-local-btn-start')?.addEventListener('click', () => {
     const names = getLocalPlayerNames();
     if (names.length < MIN_LOCAL_PLAYERS) {
-      showLocalError(`Need at least ${MIN_LOCAL_PLAYERS} players.`);
+      showLocalError(`Need at least ${MIN_LOCAL_PLAYERS} player names.`);
       return;
     }
+    // Validate custom words if needed
+    if (LocalSettings.category === 'custom') {
+      if (!LocalSettings.customWordA || !LocalSettings.customWordB) {
+        showLocalError('Enter both custom words, or choose a different category.');
+        return;
+      }
+    }
     clearLocalError();
-    getSocket().emit('uc_local_start', { playerNames: names });
+    getSocket().emit('uc_local_start', {
+      playerNames: names,
+      settings: { ...LocalSettings },
+    });
   });
+}
+
+/** Populate the local category dropdown once categories arrive from server */
+function populateLocalCategorySelect(categories) {
+  const sel = qs('#uc-local-category');
+  if (!sel || !categories?.length) return;
+  // Clear existing options (keep 'random' and 'custom')
+  while (sel.options.length > 1) sel.remove(1);
+  categories.forEach(cat => {
+    const opt = document.createElement('option');
+    opt.value       = cat.key;
+    opt.textContent = `${cat.emoji || ''} ${cat.label}`.trim();
+    sel.appendChild(opt);
+  });
+  // Add custom option at end
+  const customOpt = document.createElement('option');
+  customOpt.value       = 'custom';
+  customOpt.textContent = '✏️ Custom words';
+  sel.appendChild(customOpt);
 }
 
 function initLocalNameList() {
@@ -420,6 +515,14 @@ function initUcSocket() {
     setTimeout(initUcSocket, 50);
     return;
   }
+
+  // ── Categories (for local setup screen) ──
+  s.on('uc_categories', ({ categories }) => {
+    UCState.categories = categories || [];
+    populateLocalCategorySelect(categories);
+    // Also populate the lobby category select if it's open
+    populateCategorySelect(categories);
+  });
 
   // ── Room created ──────────────────────────
   s.on('uc_room_created', ({ roomCode, playerId, playerName, categories }) => {
@@ -880,29 +983,52 @@ function renderUcWordPill(role, word) {
 // ─────────────────────────────────────────────
 function showWordRevealModal(state) {
   const { myRole, myRoleMeta, categoryLabel } = state;
-  const word   = UCState.myWord;
+  const word    = UCState.myWord;
   const isBlank = myRole === 'blank';
   const isUC    = myRole === 'undercover';
 
   const content = qs('#modal-content');
   if (!content) return;
 
-  content.innerHTML = `
-    <span class="modal-role-emoji">${myRoleMeta?.emoji || '❓'}</span>
-    <span class="modal-role-name" style="color:var(--uc-${isBlank ? 'blank' : isUC ? 'undercover' : 'civilian'}-color)">
-      ${escHtml(myRoleMeta?.label || myRole)}
-    </span>
-    ${isBlank
-      ? `<p class="modal-role-desc">You have <strong>no word</strong>. Listen carefully to everyone's clues, figure out what they're describing, and blend in.</p>`
-      : `<div style="margin:12px 0;padding:16px 24px;background:var(--bg-raised);border-radius:var(--radius-lg);border:1px solid var(--border-light)">
-           <p style="font-size:0.72rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:.1em;margin-bottom:6px">Your Secret Word</p>
-           <p style="font-family:var(--font-display);font-size:1.6rem;font-weight:700;color:var(--text-primary)">${escHtml(word || '???')}</p>
-           ${categoryLabel ? `<p style="font-size:0.78rem;color:var(--text-muted);margin-top:4px">Category: ${escHtml(categoryLabel)}</p>` : ''}
-         </div>
-         <p class="modal-role-desc">${escHtml(myRoleMeta?.description || '')}</p>`
-    }
-    ${isUC ? `<p style="margin-top:8px;font-size:0.82rem;color:var(--uc-undercover-color)">⚠️ Your word is <em>different</em> from the civilians'. Blend in!</p>` : ''}
-  `;
+  if (isUC) {
+    // Impersonator — unmistakably different layout
+    content.innerHTML = `
+      <div class="reveal-impersonator-banner">
+        <span class="reveal-imp-emoji">🕵️</span>
+        <h2 class="reveal-imp-title">YOU ARE THE<br>IMPERSONATOR</h2>
+      </div>
+      <div class="reveal-imp-word-block">
+        <p class="reveal-imp-word-label">Your CLUE word — NOT the real word</p>
+        <p class="reveal-imp-word">${escHtml(word || '???')}</p>
+        ${categoryLabel ? `<p class="reveal-imp-category">Category: ${escHtml(categoryLabel)}</p>` : ''}
+      </div>
+      <div class="reveal-imp-rules">
+        <p class="reveal-imp-rule">⚠️ Civilians have a <strong>different word</strong> — yours is a close but wrong match.</p>
+        <p class="reveal-imp-rule">🎭 Blend in. Give vague clues. Don't get caught.</p>
+        <p class="reveal-imp-rule">🏆 Win by surviving until you outnumber civilians, or guess their word when eliminated.</p>
+      </div>
+    `;
+  } else if (isBlank) {
+    content.innerHTML = `
+      <span class="modal-role-emoji">❓</span>
+      <span class="modal-role-name" style="color:var(--uc-blank-color)">Blank</span>
+      <p class="modal-role-desc">You have <strong>no word at all</strong>. Listen to everyone's clues, figure out what they're describing, and bluff your way through.</p>
+    `;
+  } else {
+    // Civilian — clear and calm
+    content.innerHTML = `
+      <div class="reveal-civilian-banner">
+        <span class="reveal-civ-emoji">👤</span>
+        <h2 class="reveal-civ-title">You are a Civilian</h2>
+      </div>
+      <div class="reveal-civ-word-block">
+        <p class="reveal-civ-word-label">Your secret word</p>
+        <p class="reveal-civ-word">${escHtml(word || '???')}</p>
+        ${categoryLabel ? `<p style="font-size:0.78rem;color:var(--text-muted);margin-top:4px">Category: ${escHtml(categoryLabel)}</p>` : ''}
+      </div>
+      <p class="modal-role-desc">${escHtml(myRoleMeta?.description || '')}</p>
+    `;
+  }
 
   const overlay = qs('#modal-overlay');
   if (overlay) overlay.classList.remove('hidden');
@@ -956,23 +1082,41 @@ function renderWordRevealPanel(state) {
   const isBlank = role === 'blank';
   const isUC    = role === 'undercover';
 
-  const cardCls = isBlank ? 'blank-card' : isUC ? 'undercover-card' : 'civilian-card';
+  const cardCls  = isBlank ? 'blank-card' : isUC ? 'undercover-card' : 'civilian-card';
   const roleMeta = state?.myRoleMeta || UCState.myRoleMeta || {};
 
-  area.innerHTML = `
-    <div class="uc-word-card ${cardCls}">
-      <span class="wc-role-emoji">${roleMeta.emoji || '❓'}</span>
-      <span class="wc-role-name">${escHtml(roleMeta.label || role)}</span>
-      <div class="wc-word">${isBlank ? '???' : escHtml(word || '???')}</div>
-      <p class="wc-hint">${isBlank
-        ? 'You have no word. Listen to everyone\'s clues and figure out the theme.'
-        : isUC
-          ? 'Your word is <em>different</em> from civilians. Blend in carefully!'
+  if (isUC) {
+    area.innerHTML = `
+      <div class="uc-word-card ${cardCls}">
+        <div class="wc-imp-header">
+          <span class="wc-role-emoji">🕵️</span>
+          <span class="wc-imp-role-label">IMPERSONATOR</span>
+        </div>
+        <div class="wc-imp-word-section">
+          <p class="wc-imp-word-tag">Your CLUE word — NOT the real word</p>
+          <div class="wc-word wc-imp-word">${escHtml(word || '???')}</div>
+        </div>
+        <div class="wc-imp-warnings">
+          <p class="wc-imp-warn">⚠️ Civilians have a <strong>different word.</strong></p>
+          <p class="wc-imp-warn">🎭 Blend in — give vague clues and don't get caught.</p>
+        </div>
+      </div>
+      ${state?.categoryLabel ? `<span class="uc-category-badge">📂 ${escHtml(state.categoryLabel)}</span>` : ''}
+    `;
+  } else {
+    area.innerHTML = `
+      <div class="uc-word-card ${cardCls}">
+        <span class="wc-role-emoji">${roleMeta.emoji || '❓'}</span>
+        <span class="wc-role-name">${escHtml(roleMeta.label || role)}</span>
+        <div class="wc-word">${isBlank ? '???' : escHtml(word || '???')}</div>
+        <p class="wc-hint">${isBlank
+          ? 'You have no word. Listen to everyone\'s clues and figure out the theme.'
           : 'Give a clue that hints at your word without saying it directly.'
-      }</p>
-    </div>
-    ${state?.categoryLabel ? `<span class="uc-category-badge">📂 ${escHtml(state.categoryLabel)}</span>` : ''}
-  `;
+        }</p>
+      </div>
+      ${state?.categoryLabel ? `<span class="uc-category-badge">📂 ${escHtml(state.categoryLabel)}</span>` : ''}
+    `;
+  }
 }
 
 // ── Clue Panel (Simultaneous) ──
@@ -1657,27 +1801,60 @@ function ptpPopulateReveal() {
   const isBlank  = p.role === 'blank';
   const isUC     = p.role === 'undercover';
 
-  const badge = qs('#ptp-role-badge');
-  if (badge) {
-    badge.textContent = `${roleMeta.emoji || '❓'} ${roleMeta.label || p.role}`;
-    badge.className = `ptp-role-badge ptp-role-${p.role}`;
-  }
-
+  const badge   = qs('#ptp-role-badge');
   const wordBox = qs('#ptp-word-box');
   const wordEl  = qs('#ptp-word');
   const hintEl  = qs('#ptp-word-hint');
 
-  if (isBlank) {
-    if (wordBox) wordBox.classList.add('ptp-word-box--blank');
-    if (wordEl)  wordEl.textContent = '???';
-    if (hintEl)  hintEl.textContent = 'You have no word. Listen to everyone\'s clues and blend in.';
-  } else {
-    if (wordBox) wordBox.classList.remove('ptp-word-box--blank');
+  if (isUC) {
+    // Bold impersonator reveal — cannot be missed
+    if (badge) {
+      badge.innerHTML = `🕵️ <strong>YOU ARE THE IMPERSONATOR</strong>`;
+      badge.className = 'ptp-role-badge ptp-role-undercover ptp-role-imp-large';
+    }
+    if (wordBox) {
+      wordBox.classList.remove('ptp-word-box--blank');
+      wordBox.classList.add('ptp-word-box--imp');
+    }
     if (wordEl)  wordEl.textContent = p.word || '???';
+    // Replace the static label with a warning label
+    const labelEl = wordBox?.querySelector('.ptp-word-label');
+    if (labelEl) labelEl.innerHTML = '⚠️ Your CLUE word — <strong>NOT</strong> the real word';
     if (hintEl) {
-      hintEl.textContent = isUC
-        ? '⚠️ You are the Impersonator — your word is DIFFERENT from civilians. Blend in!'
-        : 'You are a Civilian. Give a clue that hints at your word without saying it.';
+      hintEl.innerHTML = `Civilians have a <strong>different word.</strong><br>Give vague clues and blend in — don't get caught!`;
+      hintEl.style.color = 'var(--uc-undercover-color, #9b6dff)';
+    }
+  } else if (isBlank) {
+    if (badge) {
+      badge.textContent = `${roleMeta.emoji || '❓'} ${roleMeta.label || 'Blank'}`;
+      badge.className   = 'ptp-role-badge ptp-role-blank';
+    }
+    if (wordBox) {
+      wordBox.classList.add('ptp-word-box--blank');
+      wordBox.classList.remove('ptp-word-box--imp');
+    }
+    if (wordEl)  wordEl.textContent = '???';
+    const labelEl = wordBox?.querySelector('.ptp-word-label');
+    if (labelEl) labelEl.textContent = 'Your secret word';
+    if (hintEl) {
+      hintEl.textContent = 'You have no word. Listen to everyone\'s clues and blend in.';
+      hintEl.style.color = '';
+    }
+  } else {
+    // Civilian
+    if (badge) {
+      badge.textContent = `${roleMeta.emoji || '👤'} ${roleMeta.label || 'Civilian'}`;
+      badge.className   = 'ptp-role-badge ptp-role-civilian';
+    }
+    if (wordBox) {
+      wordBox.classList.remove('ptp-word-box--blank', 'ptp-word-box--imp');
+    }
+    if (wordEl)  wordEl.textContent = p.word || '???';
+    const labelEl = wordBox?.querySelector('.ptp-word-label');
+    if (labelEl) labelEl.textContent = 'Your secret word';
+    if (hintEl) {
+      hintEl.textContent = 'Give a clue that hints at your word without saying it directly.';
+      hintEl.style.color = '';
     }
   }
 }
@@ -1711,16 +1888,34 @@ function ptpPopulatePeek() {
   const isBlank = p.role === 'blank';
   const isUC    = p.role === 'undercover';
 
-  if (isBlank) {
-    if (box)    box.classList.add('ptp-word-box--blank');
-    if (wordEl) wordEl.textContent = '???';
-    if (hintEl) hintEl.textContent = 'You have no word — bluff!';
-  } else {
-    if (box)    box.classList.remove('ptp-word-box--blank');
+  if (isUC) {
+    if (box)    { box.classList.remove('ptp-word-box--blank'); box.classList.add('ptp-word-box--imp'); }
     if (wordEl) wordEl.textContent = p.word || '???';
-    if (hintEl) hintEl.textContent = isUC
-      ? '⚠️ Impersonator — your word differs from civilians!'
-      : 'Give a one-word clue without saying your word directly.';
+    // Replace the static label
+    const labelEl = box?.querySelector('.ptp-word-label');
+    if (labelEl) labelEl.innerHTML = '⚠️ Your CLUE word — <strong>NOT</strong> the real word';
+    if (hintEl) {
+      hintEl.innerHTML = `You are the <strong>Impersonator</strong>. Civilians have a different word.<br>Give a vague clue that fits both — don't reveal your secret!`;
+      hintEl.style.color = 'var(--uc-undercover-color, #9b6dff)';
+    }
+  } else if (isBlank) {
+    if (box)    { box.classList.add('ptp-word-box--blank'); box.classList.remove('ptp-word-box--imp'); }
+    if (wordEl) wordEl.textContent = '???';
+    const labelEl = box?.querySelector('.ptp-word-label');
+    if (labelEl) labelEl.textContent = 'Your secret word';
+    if (hintEl) {
+      hintEl.textContent = 'You have no word — bluff your way through!';
+      hintEl.style.color = '';
+    }
+  } else {
+    if (box)    { box.classList.remove('ptp-word-box--blank', 'ptp-word-box--imp'); }
+    if (wordEl) wordEl.textContent = p.word || '???';
+    const labelEl = box?.querySelector('.ptp-word-label');
+    if (labelEl) labelEl.textContent = 'Your secret word';
+    if (hintEl) {
+      hintEl.textContent = 'Give a one-word clue without saying your word directly.';
+      hintEl.style.color = '';
+    }
   }
 }
 
