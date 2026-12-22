@@ -49,6 +49,9 @@ const UCState = {
   // Pass-the-phone
   ptpPlayers:    [],   // ordered list { id, name, role, word } for reveal sequence
   ptpIndex:      0,    // current player index in the reveal sequence
+  isLocalMode:   false, // true = single-device game, all players on one socket
+  allPlayerIds:  [],    // all player IDs in local mode (for submitting actions)
+  localPlayerId: null,  // which player's "turn" it currently is in local mode
 };
 
 const UC_SESSION_KEY = 'uc_session';
@@ -72,6 +75,7 @@ const UC_PHASE_LABELS = {
 document.addEventListener('DOMContentLoaded', () => {
   bindGamePickerEvents();
   bindUcHomeEvents();
+  bindUcLocalEvents();
   bindUcLobbyEvents();
   bindUcGameEvents();
   // Socket is initialised by client.js; we attach our listeners after a tick
@@ -140,6 +144,106 @@ function bindUcHomeEvents() {
   qs('#uc-join-code')?.addEventListener('input', e => {
     e.target.value = e.target.value.toUpperCase();
   });
+}
+
+// ─────────────────────────────────────────────
+// PASS-THE-PHONE LOCAL SETUP (one-device mode)
+// ─────────────────────────────────────────────
+
+const MAX_LOCAL_PLAYERS = 12;
+const MIN_LOCAL_PLAYERS = 3;
+
+function bindUcLocalEvents() {
+  // Seed with 3 blank name inputs
+  initLocalNameList();
+
+  qs('#uc-local-add-player')?.addEventListener('click', () => {
+    addLocalPlayerRow();
+  });
+
+  qs('#uc-local-btn-start')?.addEventListener('click', () => {
+    const names = getLocalPlayerNames();
+    if (names.length < MIN_LOCAL_PLAYERS) {
+      showLocalError(`Need at least ${MIN_LOCAL_PLAYERS} players.`);
+      return;
+    }
+    clearLocalError();
+    getSocket().emit('uc_local_start', { playerNames: names });
+  });
+}
+
+function initLocalNameList() {
+  const list = qs('#uc-local-name-list');
+  if (!list) return;
+  list.innerHTML = '';
+  for (let i = 0; i < 4; i++) addLocalPlayerRow();
+}
+
+function addLocalPlayerRow() {
+  const list = qs('#uc-local-name-list');
+  if (!list) return;
+  const count = list.querySelectorAll('.local-name-row').length;
+  if (count >= MAX_LOCAL_PLAYERS) return;
+
+  const row = document.createElement('div');
+  row.className = 'local-name-row';
+  row.innerHTML = `
+    <span class="local-name-num">${count + 1}</span>
+    <input type="text" class="uc-input local-name-input"
+      placeholder="Player ${count + 1}" maxlength="20" autocomplete="off" />
+    <button class="btn btn-ghost btn-sm local-name-remove" title="Remove">✕</button>
+  `;
+  row.querySelector('.local-name-remove')?.addEventListener('click', () => {
+    row.remove();
+    renumberLocalRows();
+  });
+  row.querySelector('input')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addLocalPlayerRow();
+      const inputs = qs('#uc-local-name-list')?.querySelectorAll('.local-name-input');
+      inputs?.[inputs.length - 1]?.focus();
+    }
+  });
+  list.appendChild(row);
+
+  // Hide add button once at max
+  const addBtn = qs('#uc-local-add-player');
+  if (addBtn) addBtn.style.display = count + 1 >= MAX_LOCAL_PLAYERS ? 'none' : '';
+}
+
+function renumberLocalRows() {
+  const rows = qs('#uc-local-name-list')?.querySelectorAll('.local-name-row') || [];
+  rows.forEach((row, i) => {
+    const numEl = row.querySelector('.local-name-num');
+    if (numEl) numEl.textContent = i + 1;
+    const inp = row.querySelector('.local-name-input');
+    if (inp && !inp.value) inp.placeholder = `Player ${i + 1}`;
+  });
+  const addBtn = qs('#uc-local-add-player');
+  if (addBtn) addBtn.style.display = rows.length >= MAX_LOCAL_PLAYERS ? 'none' : '';
+}
+
+function getLocalPlayerNames() {
+  const inputs = qs('#uc-local-name-list')?.querySelectorAll('.local-name-input') || [];
+  const names = [];
+  const seen = new Set();
+  for (const inp of inputs) {
+    const n = inp.value.trim().replace(/[<>]/g, '').slice(0, 20);
+    if (!n) continue;
+    if (seen.has(n.toLowerCase())) continue; // skip duplicates silently
+    seen.add(n.toLowerCase());
+    names.push(n);
+  }
+  return names;
+}
+
+function showLocalError(msg) {
+  const el = qs('#uc-local-error');
+  if (el) { el.textContent = msg; el.classList.remove('hidden'); }
+}
+function clearLocalError() {
+  qs('#uc-local-error')?.classList.add('hidden');
 }
 
 // ─────────────────────────────────────────────
@@ -379,8 +483,11 @@ function initUcSocket() {
 
     // Pass-the-phone mode: intercept here and run the sequential reveal overlay
     if (state.passThePhone && state.ptpPlayers) {
-      UCState.ptpPlayers = state.ptpPlayers;
-      UCState.ptpIndex   = 0;
+      UCState.ptpPlayers   = state.ptpPlayers;
+      UCState.ptpIndex     = 0;
+      UCState.isLocalMode  = !!state.isLocalMode;
+      UCState.allPlayerIds = state.allPlayerIds || [];
+      if (state.roomCode) UCState.roomCode = state.roomCode;
       showScreen('uc-game');
       renderUcPhaseHeader(state.phase, state.round);
       renderUcPlayerList(state.players);
@@ -922,6 +1029,12 @@ function renderMyClueInput(state) {
   const container = qs('#uc-clue-my-input');
   if (!container) return;
 
+  // Local mode: show input for each alive player who hasn't clued yet
+  if (UCState.isLocalMode) {
+    renderLocalClueInputs(state, container);
+    return;
+  }
+
   const players    = state?.players || [];
   const me         = players.find(p => p.id === UCState.playerId);
   const isMeDead   = me?.alive === false;
@@ -975,6 +1088,74 @@ function renderMyClueInput(state) {
   if (!isUpdate) setTimeout(() => field?.focus(), 50);
 }
 
+// ── Local-mode clue inputs (one per alive player) ──
+function renderLocalClueInputs(state, container) {
+  const players  = state?.players || UCState.gameState?.players || [];
+  const clues    = state?.clues   || UCState.gameState?.clues   || [];
+  const allowSkip = state?.settings?.allowSkipClue !== false;
+  const alive    = players.filter(p => p.alive);
+
+  container.innerHTML = `<h4 style="margin:0 0 10px;font-size:.85rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em">Give Your Clues</h4>`;
+
+  alive.forEach(player => {
+    const existing  = clues.find(c => c.playerId === player.id);
+    const hasClued  = !!existing;
+    const ptpPlayer = UCState.ptpPlayers.find(x => x.id === player.id);
+
+    const wrap = document.createElement('div');
+    wrap.className = `local-clue-row${hasClued ? ' clued' : ''}`;
+    wrap.dataset.playerId = player.id;
+
+    if (hasClued) {
+      wrap.innerHTML = `
+        <span class="lcr-name">${escHtml(player.name)}</span>
+        <span class="lcr-clue">${existing.skipped ? '<em>passed</em>' : `"${escHtml(existing.clue)}"`}</span>
+        <span class="lcr-done">✓</span>
+      `;
+    } else {
+      wrap.innerHTML = `
+        <span class="lcr-name">${escHtml(player.name)}</span>
+        <div class="lcr-input-row">
+          <button class="btn btn-ghost btn-sm lcr-peek-btn" data-pid="${escHtml(player.id)}" title="Peek word privately">👁 Peek</button>
+          <input type="text" class="uc-input lcr-clue-input" placeholder="Clue…" maxlength="60" autocomplete="off" />
+          <button class="btn btn-primary btn-sm lcr-submit-btn">Submit</button>
+          ${allowSkip ? `<button class="btn btn-ghost btn-sm lcr-pass-btn">Pass</button>` : ''}
+        </div>
+      `;
+
+      wrap.querySelector('.lcr-peek-btn')?.addEventListener('click', () => {
+        showPtpPeek(player.id);
+      });
+
+      const input   = wrap.querySelector('.lcr-clue-input');
+      const submit  = wrap.querySelector('.lcr-submit-btn');
+      const passBtn = wrap.querySelector('.lcr-pass-btn');
+
+      const doSubmit = (clue) => {
+        getSocket().emit('uc_submit_clue', {
+          roomCode: UCState.roomCode,
+          clue,
+          // In local mode the server uses socket.ucPlayerId which is player[0].
+          // We need to send which player this clue is for.
+          localPlayerId: player.id,
+        });
+        wrap.classList.add('clued');
+        wrap.innerHTML = `
+          <span class="lcr-name">${escHtml(player.name)}</span>
+          <span class="lcr-clue">${clue ? `"${escHtml(clue)}"` : '<em>passed</em>'}</span>
+          <span class="lcr-done">✓</span>
+        `;
+      };
+
+      submit?.addEventListener('click', () => doSubmit((input?.value || '').trim()));
+      input?.addEventListener('keydown', e => { if (e.key === 'Enter') doSubmit((input?.value || '').trim()); });
+      passBtn?.addEventListener('click', () => doSubmit(''));
+    }
+
+    container.appendChild(wrap);
+  });
+}
+
 // ── Voting Panel ──
 function renderUcVotePanel(state) {
   // Show clues recap at top of voting panel
@@ -1015,6 +1196,12 @@ function renderUcVotePanel(state) {
 
   qs('#uc-btn-vote-skip')?.removeAttribute('style');
   const targets = players.filter(p => p.alive && p.id !== UCState.playerId);
+
+  // In local mode: show a "voting as:" selector for each alive player
+  if (UCState.isLocalMode) {
+    renderLocalVotePanel(area, players, state);
+    return;
+  }
 
   targets.forEach((p, i) => {
     const btn = document.createElement('button');
@@ -1069,6 +1256,55 @@ function renderUcVoteTally(tally) {
   summary.style.cssText = 'font-size:.78rem;color:var(--text-muted);margin-top:6px';
   summary.textContent = `${tally.totalVoted} of ${tally.totalAlive} players voted.`;
   bar.appendChild(summary);
+}
+
+// ── Local-mode voting: each alive player casts their vote ──
+function renderLocalVotePanel(area, players, state) {
+  const alive = players.filter(p => p.alive);
+  area.innerHTML = `<p style="font-size:.82rem;color:var(--text-muted);margin:0 0 12px">Each player votes in turn. Pass the phone around.</p>`;
+
+  alive.forEach(voter => {
+    const wrap = document.createElement('div');
+    wrap.className = 'local-vote-row';
+    wrap.dataset.voterId = voter.id;
+
+    const targets = alive.filter(p => p.id !== voter.id);
+    const opts = targets.map(t =>
+      `<option value="${escHtml(t.id)}">${escHtml(t.name)}</option>`
+    ).join('');
+
+    wrap.innerHTML = `
+      <span class="lvr-name">${escHtml(voter.name)}'s vote:</span>
+      <div class="lvr-controls">
+        <select class="uc-select lvr-select">
+          <option value="">— choose —</option>
+          ${opts}
+          <option value="skip">Skip (no elim)</option>
+        </select>
+        <button class="btn btn-primary btn-sm lvr-vote-btn">Vote</button>
+      </div>
+      <span class="lvr-done hidden">✓</span>
+    `;
+
+    const sel    = wrap.querySelector('.lvr-select');
+    const voteBtn = wrap.querySelector('.lvr-vote-btn');
+    voteBtn?.addEventListener('click', () => {
+      const target = sel?.value;
+      if (!target) { toast('Pick someone to vote for.', 'error'); return; }
+      getSocket().emit('uc_submit_vote', {
+        roomCode: UCState.roomCode,
+        targetId: target,
+        localPlayerId: voter.id,
+      });
+      voteBtn.disabled = true;
+      sel.disabled = true;
+      wrap.querySelector('.lvr-done')?.classList.remove('hidden');
+    });
+
+    area.appendChild(wrap);
+  });
+
+  qs('#uc-btn-vote-skip')?.setAttribute('style', 'display:none');
 }
 
 function updateUcVoteButtons(tally) {
@@ -1267,6 +1503,9 @@ function renderUcPlayerList(players) {
     `;
     list.appendChild(li);
   });
+
+  // In local mode, add a 👁 peek button next to each alive player
+  if (UCState.isLocalMode) injectLocalPeekButtons();
 }
 
 // ─────────────────────────────────────────────
@@ -1349,6 +1588,16 @@ function startPtpReveal() {
 }
 
 function bindPtpButtons() {
+  // Clone buttons to remove any stale listeners from previous games
+  ['ptp-btn-ready','ptp-btn-lock','ptp-btn-next','ptp-btn-start-play',
+   'ptp-btn-peek-ready','ptp-btn-peek-done'].forEach(id => {
+    const el = qs(`#${id}`);
+    if (el) {
+      const clone = el.cloneNode(true);
+      el.parentNode.replaceChild(clone, el);
+    }
+  });
+
   qs('#ptp-btn-ready')?.addEventListener('click', () => {
     showPtpStep('reveal');
     ptpPopulateReveal();
@@ -1369,20 +1618,27 @@ function bindPtpButtons() {
   });
 
   qs('#ptp-btn-start-play')?.addEventListener('click', () => {
-    // All players have seen their words — close overlay and begin game
     qs('#ptp-overlay')?.classList.add('hidden');
-
-    // Now show the game board normally (the state was stored in UCState already)
+    // In local mode show game board; timers are off so host controls pace
     const state = UCState.gameState;
-    // In PTP mode, myWord is not meaningful (it's the host's word), so hide the word pill
     renderUcWordPill(null, null);
     renderUcPhasePanel(state.phase, state);
     if (state.phaseEndTime) startUcTimer(state.phaseEndTime);
   });
+
+  // ── In-game peek (clue giving) ──
+  qs('#ptp-btn-peek-ready')?.addEventListener('click', () => {
+    showPtpStep('peek-reveal');
+    ptpPopulatePeek();
+  });
+
+  qs('#ptp-btn-peek-done')?.addEventListener('click', () => {
+    qs('#ptp-overlay')?.classList.add('hidden');
+  });
 }
 
 function showPtpStep(step) {
-  ['hand', 'reveal', 'locked', 'done'].forEach(s => {
+  ['hand','reveal','locked','done','peek','peek-reveal'].forEach(s => {
     qs(`#ptp-step-${s}`)?.classList.toggle('hidden', s !== step);
   });
 }
@@ -1401,14 +1657,12 @@ function ptpPopulateReveal() {
   const isBlank  = p.role === 'blank';
   const isUC     = p.role === 'undercover';
 
-  // Role badge
   const badge = qs('#ptp-role-badge');
   if (badge) {
     badge.textContent = `${roleMeta.emoji || '❓'} ${roleMeta.label || p.role}`;
     badge.className = `ptp-role-badge ptp-role-${p.role}`;
   }
 
-  // Word box
   const wordBox = qs('#ptp-word-box');
   const wordEl  = qs('#ptp-word');
   const hintEl  = qs('#ptp-word-hint');
@@ -1416,16 +1670,81 @@ function ptpPopulateReveal() {
   if (isBlank) {
     if (wordBox) wordBox.classList.add('ptp-word-box--blank');
     if (wordEl)  wordEl.textContent = '???';
-    if (hintEl)  hintEl.textContent = 'You have no word. Listen to everyone\'s clues and try to blend in.';
+    if (hintEl)  hintEl.textContent = 'You have no word. Listen to everyone\'s clues and blend in.';
   } else {
     if (wordBox) wordBox.classList.remove('ptp-word-box--blank');
     if (wordEl)  wordEl.textContent = p.word || '???';
     if (hintEl) {
       hintEl.textContent = isUC
-        ? '⚠️ You are the Impersonator — your word is DIFFERENT from the civilians. Blend in!'
-        : 'You are a Civilian. Give clues that prove you know the word without saying it.';
+        ? '⚠️ You are the Impersonator — your word is DIFFERENT from civilians. Blend in!'
+        : 'You are a Civilian. Give a clue that hints at your word without saying it.';
     }
   }
+}
+
+/**
+ * Show a quick private word peek for a specific player during the game.
+ * Used in local mode so each player can check their word before giving a clue.
+ */
+function showPtpPeek(playerId) {
+  const p = UCState.ptpPlayers.find(x => x.id === playerId);
+  if (!p) return;
+
+  const nameEl = qs('#ptp-peek-name');
+  if (nameEl) nameEl.textContent = p.name;
+
+  // Store which player is peeking for ptpPopulatePeek
+  UCState._peekPlayerId = playerId;
+
+  showPtpStep('peek');
+  qs('#ptp-overlay')?.classList.remove('hidden');
+}
+
+function ptpPopulatePeek() {
+  const p = UCState.ptpPlayers.find(x => x.id === UCState._peekPlayerId);
+  if (!p) return;
+
+  const wordEl = qs('#ptp-peek-word');
+  const hintEl = qs('#ptp-peek-hint');
+  const box    = qs('#ptp-peek-word-box');
+
+  const isBlank = p.role === 'blank';
+  const isUC    = p.role === 'undercover';
+
+  if (isBlank) {
+    if (box)    box.classList.add('ptp-word-box--blank');
+    if (wordEl) wordEl.textContent = '???';
+    if (hintEl) hintEl.textContent = 'You have no word — bluff!';
+  } else {
+    if (box)    box.classList.remove('ptp-word-box--blank');
+    if (wordEl) wordEl.textContent = p.word || '???';
+    if (hintEl) hintEl.textContent = isUC
+      ? '⚠️ Impersonator — your word differs from civilians!'
+      : 'Give a one-word clue without saying your word directly.';
+  }
+}
+
+/**
+ * In local mode, inject "Peek Word" buttons next to each player's clue input.
+ * Called after renderMyClueInput when isLocalMode is true.
+ */
+function injectLocalPeekButtons() {
+  if (!UCState.isLocalMode) return;
+  const area = qs('#uc-game-player-list');
+  if (!area) return;
+  area.querySelectorAll('.game-player-item').forEach(li => {
+    if (li.querySelector('.ptp-peek-btn')) return; // already added
+    const pid = li.dataset.playerId;
+    if (!pid) return;
+    const p = UCState.ptpPlayers.find(x => x.id === pid);
+    if (!p?.alive) return;
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-ghost btn-sm ptp-peek-btn';
+    btn.title = 'Peek your word privately';
+    btn.textContent = '👁';
+    btn.addEventListener('click', () => showPtpPeek(pid));
+    li.appendChild(btn);
+  });
 }
 
 // ─────────────────────────────────────────────

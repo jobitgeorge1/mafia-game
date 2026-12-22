@@ -330,7 +330,7 @@ function registerUndercoverHandlers(io, roomManager) {
     });
 
     // ── SUBMIT CLUE ───────────────────────────────────────────
-    socket.on('uc_submit_clue', ({ roomCode, clue } = {}) => {
+    socket.on('uc_submit_clue', ({ roomCode, clue, localPlayerId } = {}) => {
       try {
         const engine = getUcEngineForSocket(socket, roomCode, roomManager);
         if (!engine) return;
@@ -340,7 +340,12 @@ function registerUndercoverHandlers(io, roomManager) {
           return socket.emit('uc_error', { message: 'Clue cannot be empty.' });
         }
 
-        const result = engine.submitClue(socket.ucPlayerId, sanitized);
+        // In local mode the client sends localPlayerId for the acting player
+        const actingId = (engine.settings.passThePhone && localPlayerId)
+          ? localPlayerId
+          : socket.ucPlayerId;
+
+        const result = engine.submitClue(actingId, sanitized);
         if (!result.success) return socket.emit('uc_error', { message: result.error });
 
         socket.emit('uc_action_confirmed', { message: 'Clue submitted.' });
@@ -351,12 +356,16 @@ function registerUndercoverHandlers(io, roomManager) {
     });
 
     // ── SKIP CLUE ─────────────────────────────────────────────
-    socket.on('uc_skip_clue', ({ roomCode } = {}) => {
+    socket.on('uc_skip_clue', ({ roomCode, localPlayerId } = {}) => {
       try {
         const engine = getUcEngineForSocket(socket, roomCode, roomManager);
         if (!engine) return;
 
-        const result = engine.skipClue(socket.ucPlayerId);
+        const actingId = (engine.settings.passThePhone && localPlayerId)
+          ? localPlayerId
+          : socket.ucPlayerId;
+
+        const result = engine.skipClue(actingId);
         if (!result.success) return socket.emit('uc_error', { message: result.error });
 
         socket.emit('uc_action_confirmed', { message: 'Clue skipped.' });
@@ -391,12 +400,16 @@ function registerUndercoverHandlers(io, roomManager) {
     });
 
     // ── SUBMIT VOTE ───────────────────────────────────────────
-    socket.on('uc_submit_vote', ({ roomCode, targetId } = {}) => {
+    socket.on('uc_submit_vote', ({ roomCode, targetId, localPlayerId } = {}) => {
       try {
         const engine = getUcEngineForSocket(socket, roomCode, roomManager);
         if (!engine) return;
 
-        const result = engine.submitVote(socket.ucPlayerId, targetId);
+        const actingId = (engine.settings.passThePhone && localPlayerId)
+          ? localPlayerId
+          : socket.ucPlayerId;
+
+        const result = engine.submitVote(actingId, targetId);
         if (!result.success) return socket.emit('uc_error', { message: result.error });
 
         socket.emit('uc_action_confirmed', { message: 'Vote submitted.' });
@@ -477,6 +490,96 @@ function registerUndercoverHandlers(io, roomManager) {
         });
       } catch (err) {
         console.error('[uc_send_chat]', err);
+      }
+    });
+
+    // ── LOCAL START (pass-the-phone single device) ───────────
+    // Client sends all player names; server creates room, assigns roles,
+    // and returns the full ordered word-reveal list to this single socket.
+    socket.on('uc_local_start', ({ playerNames, settings } = {}) => {
+      try {
+        if (!Array.isArray(playerNames) || playerNames.length < 3) {
+          return socket.emit('uc_error', { message: 'Need at least 3 player names.' });
+        }
+        if (playerNames.length > 12) {
+          return socket.emit('uc_error', { message: 'Maximum 12 players.' });
+        }
+
+        const store  = getUcStore(roomManager);
+        const code   = createUcRoom(io, roomManager);
+        const engine = getUcRoom(store, code);
+
+        // Apply any settings from the local setup screen
+        if (settings) {
+          // Temporarily set hostId to bypass the host-check in updateSettings
+          engine.hostId = '__local__';
+          engine.updateSettings('__local__', { ...settings });
+          // Force passThePhone and manual timers for local games
+          engine.settings.passThePhone  = true;
+          engine.settings.clueTimeLimit = 0;
+          engine.settings.voteTime      = 0;
+          engine.hostId = null; // will be set properly below
+        } else {
+          engine.settings.passThePhone  = true;
+          engine.settings.clueTimeLimit = 0;
+          engine.settings.voteTime      = 0;
+        }
+
+        // Add all players under the host's single socket
+        const playerIds = [];
+        for (const rawName of playerNames) {
+          const name = sanitizeName(rawName);
+          if (!name) continue;
+          const pid = uuidv4();
+          const result = engine.addPlayer(pid, name, socket.id);
+          if (!result.success) {
+            deleteUcRoom(store, code);
+            return socket.emit('uc_error', { message: result.error });
+          }
+          playerIds.push(pid);
+        }
+
+        socket.join(code);
+        socket.ucPlayerId = playerIds[0];
+        socket.ucRoomCode = code;
+        store.ucPlayerMap.set(playerIds[0], code);
+
+        // Start game immediately
+        engine.hostId = playerIds[0]; // first player is the "host"
+        const startResult = engine.startGame(playerIds[0]);
+        if (!startResult.success) {
+          deleteUcRoom(store, code);
+          return socket.emit('uc_error', { message: startResult.error });
+        }
+
+        // Build the ordered reveal list (randomised order for fairness)
+        const ptpPlayers = [...engine.players.values()].map(p => ({
+          id:       p.id,
+          name:     p.name,
+          role:     p.role,
+          roleMeta: engine._getRoleMeta(p.role),
+          word:     p.role === 'undercover' ? engine.wordB
+                  : p.role === 'civilian'   ? engine.wordA
+                  : null,
+        })).sort(() => Math.random() - 0.5);
+
+        const baseState = engine.getStateForPlayer(playerIds[0]);
+
+        socket.emit('uc_game_started', {
+          state: {
+            ...baseState,
+            passThePhone: true,
+            isLocalMode:  true,
+            ptpPlayers,
+            allPlayerIds: playerIds,
+            roomCode:     code,
+          },
+        });
+
+        console.log(`[UC] Local game started: ${code} with ${playerIds.length} players`);
+      } catch (err) {
+        console.error('[uc_local_start]', err);
+        socket.emit('uc_error', { message: 'Failed to start local game.' });
       }
     });
 

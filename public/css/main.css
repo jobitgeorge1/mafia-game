@@ -1776,3 +1776,130 @@ body.game-undercover .home-cards .card.uc-card    { display: flex; }
   margin: 0;
   font-weight: 500;
 }
+
+/* ════════════════════════════════════════════════
+   ONE-PHONE LOCAL SETUP — home card
+════════════════════════════════════════════════ */
+.card-badge-row { margin-bottom: 6px; }
+.card-mode-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(74,158,255,0.12);
+  color: var(--accent-blue, #4a9eff);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.uc-local-name-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.local-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.local-name-num {
+  font-size: 0.75rem;
+  color: var(--text-muted, #8899aa);
+  min-width: 18px;
+  text-align: right;
+}
+.local-name-row .uc-input {
+  flex: 1;
+  padding: 7px 10px;
+  font-size: 0.9rem;
+}
+.local-name-remove {
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  opacity: 0.6;
+}
+.local-name-remove:hover { opacity: 1; }
+
+/* ════════════════════════════════════════════════
+   LOCAL MODE — in-game clue inputs
+════════════════════════════════════════════════ */
+.local-clue-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-raised, #12131f);
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.local-clue-row.clued {
+  opacity: 0.65;
+  background: transparent;
+}
+.lcr-name {
+  font-weight: 600;
+  font-size: 0.88rem;
+  min-width: 80px;
+}
+.lcr-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: 1;
+  flex-wrap: wrap;
+}
+.lcr-clue-input { flex: 1; min-width: 100px; padding: 6px 10px; }
+.lcr-peek-btn { font-size: 0.75rem; white-space: nowrap; }
+.lcr-clue { font-style: italic; color: var(--text-secondary, #ccd); }
+.lcr-done { color: var(--accent-green, #4aff9e); font-weight: 700; }
+
+/* ════════════════════════════════════════════════
+   LOCAL MODE — in-game vote panel
+════════════════════════════════════════════════ */
+.local-vote-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-raised, #12131f);
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.lvr-name {
+  font-weight: 600;
+  font-size: 0.85rem;
+  min-width: 100px;
+}
+.lvr-controls {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: 1;
+}
+.lvr-select {
+  flex: 1;
+  font-size: 0.85rem;
+  padding: 5px 8px;
+}
+.lvr-done {
+  color: var(--accent-green, #4aff9e);
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+/* ════════════════════════════════════════════════
+   PASS-THE-PHONE — peek eye button in player list
+════════════════════════════════════════════════ */
+.ptp-peek-btn {
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  margin-left: auto;
+  opacity: 0.7;
+}
+.ptp-peek-btn:hover { opacity: 1; }

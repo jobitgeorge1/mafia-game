@@ -103,6 +103,22 @@
           <button class="btn btn-secondary" id="uc-btn-create">Create Game</button>
         </div>
 
+        <!-- Impersonator: One Phone (Pass-the-Phone) -->
+        <div class="card uc-card" id="uc-card-local">
+          <div class="card-badge-row"><span class="card-mode-badge">📱 One Phone</span></div>
+          <h2>Pass-the-Phone</h2>
+          <p>No other devices needed — everyone plays on this one phone.</p>
+          <div class="form-group">
+            <label>Player Names <span class="setting-hint">(3–12 players)</span></label>
+            <div id="uc-local-name-list" class="uc-local-name-list">
+              <!-- rows injected by JS -->
+            </div>
+            <button class="btn btn-ghost btn-sm" id="uc-local-add-player" style="margin-top:8px">+ Add Player</button>
+          </div>
+          <div id="uc-local-error" class="error-banner hidden"></div>
+          <button class="btn btn-primary" id="uc-local-btn-start">Start Game 🎮</button>
+        </div>
+
         <!-- Impersonator: Join Room -->
         <div class="card uc-card" id="uc-card-join">
           <h2>Join Room</h2>
@@ -396,6 +412,23 @@
         <p class="ptp-lock-msg">Everyone has seen their word!</p>
         <p class="ptp-instruction">Put the phone where everyone can see it and start playing.</p>
         <button class="btn btn-primary btn-lg" id="ptp-btn-start-play">Start Playing!</button>
+      </div>
+      <!-- Step 5: In-game word peek (for clue giving in local mode) -->
+      <div id="ptp-step-peek" class="ptp-step hidden">
+        <p class="ptp-pass-prompt">Pass to</p>
+        <h2 class="ptp-player-name" id="ptp-peek-name">—</h2>
+        <p class="ptp-instruction">Cover the screen, then press when you're ready.</p>
+        <button class="btn btn-primary btn-lg" id="ptp-btn-peek-ready">I'm Ready 👀</button>
+      </div>
+      <!-- Step 6: Private word peek during game -->
+      <div id="ptp-step-peek-reveal" class="ptp-step hidden">
+        <p class="ptp-your-role-label">Your word</p>
+        <div class="ptp-word-box" id="ptp-peek-word-box">
+          <p class="ptp-word" id="ptp-peek-word">???</p>
+          <p class="ptp-word-hint" id="ptp-peek-hint"></p>
+        </div>
+        <p class="ptp-lock-hint">Give your clue, then press below.</p>
+        <button class="btn btn-primary btn-lg" id="ptp-btn-peek-done">Done — Hide 🔒</button>
       </div>
     </div>
   </div>
