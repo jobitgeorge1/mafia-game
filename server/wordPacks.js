@@ -504,10 +504,37 @@ function getCategoryList() {
   }));
 }
 
+/**
+ * Pick a random pair from a specific list of category keys.
+ * Falls back to getRandomPairFromAny() if keys is empty or invalid.
+ */
+function getRandomPairFromSelected(keys) {
+  const valid = (keys || []).filter(k => WORD_PACKS[k]);
+  if (!valid.length) return getRandomPairFromAny();
+
+  // Build a combined pool weighted by pair count so each pair has equal probability
+  const pool = [];
+  for (const k of valid) {
+    for (const pair of WORD_PACKS[k].pairs) {
+      pool.push({ pair, categoryKey: k, categoryLabel: WORD_PACKS[k].label });
+    }
+  }
+
+  const entry  = pool[Math.floor(Math.random() * pool.length)];
+  const swapped = Math.random() < 0.5;
+  return {
+    wordA:         swapped ? entry.pair[1] : entry.pair[0],
+    wordB:         swapped ? entry.pair[0] : entry.pair[1],
+    category:      entry.categoryKey,
+    categoryLabel: entry.categoryLabel,
+  };
+}
+
 module.exports = {
   WORD_PACKS,
   getRandomPair,
   getRandomPairFromAny,
+  getRandomPairFromSelected,
   validateCustomPair,
   getCategoryList,
 };

@@ -123,13 +123,13 @@
 
               <div class="local-setting-row">
                 <label for="uc-local-category">Word Category</label>
-                <select id="uc-local-category" class="uc-select">
-                  <option value="random">🎲 Random (any category)</option>
-                  <!-- populated by JS -->
-                </select>
+                <div class="cat-chip-grid" id="uc-local-category-chips">
+                  <!-- chips injected by JS -->
+                </div>
+                <p class="cat-chip-hint" id="uc-local-category-hint">None selected — picks from all categories</p>
               </div>
 
-              <div class="local-setting-row" id="uc-local-custom-row" style="display:none">
+              <div class="local-setting-row hidden" id="uc-local-custom-row">
                 <label>Custom Words</label>
                 <input type="text" id="uc-local-word-a" class="uc-input" placeholder="Civilian word (e.g. Pizza)" maxlength="40" />
                 <input type="text" id="uc-local-word-b" class="uc-input" style="margin-top:6px" placeholder="Impersonator clue word (e.g. Flatbread)" maxlength="40" />
@@ -559,12 +559,13 @@
 
           <div class="setting-row">
             <label>Word Category</label>
-            <select id="uc-setting-category" class="uc-select">
-              <option value="random">🎲 Random (any category)</option>
-            </select>
+            <div class="cat-chip-grid" id="uc-setting-category-chips">
+              <!-- chips injected by JS -->
+            </div>
+            <p class="cat-chip-hint" id="uc-setting-category-hint">None selected — picks from all categories</p>
           </div>
 
-          <div class="setting-row" id="uc-custom-words-row" style="display:none">
+          <div class="setting-row hidden" id="uc-custom-words-row">
             <label>Custom Word A (Civilian)</label>
             <input type="text" id="uc-custom-word-a" class="uc-input" placeholder="e.g. Pizza" maxlength="40" />
             <label style="margin-top:8px">Custom Word B (Impersonator)</label>

@@ -180,14 +180,7 @@ function bindUcLocalEvents() {
   // Add player button
   qs('#uc-local-add-player')?.addEventListener('click', addLocalPlayerRow);
 
-  // Category select
-  qs('#uc-local-category')?.addEventListener('change', e => {
-    LocalSettings.category = e.target.value;
-    const isCustom = e.target.value === 'custom';
-    const row = qs('#uc-local-custom-row');
-    if (row) row.style.display = isCustom ? '' : 'none';
-  });
-
+  // Category chips are wired by populateLocalCategorySelect (called from uc_categories event)
   // Custom word inputs
   let customDebounce;
   ['#uc-local-word-a', '#uc-local-word-b'].forEach(sel => {
@@ -246,25 +239,6 @@ function bindUcLocalEvents() {
       settings: { ...LocalSettings },
     });
   });
-}
-
-/** Populate the local category dropdown once categories arrive from server */
-function populateLocalCategorySelect(categories) {
-  const sel = qs('#uc-local-category');
-  if (!sel || !categories?.length) return;
-  // Clear existing options (keep 'random' and 'custom')
-  while (sel.options.length > 1) sel.remove(1);
-  categories.forEach(cat => {
-    const opt = document.createElement('option');
-    opt.value       = cat.key;
-    opt.textContent = `${cat.emoji || ''} ${cat.label}`.trim();
-    sel.appendChild(opt);
-  });
-  // Add custom option at end
-  const customOpt = document.createElement('option');
-  customOpt.value       = 'custom';
-  customOpt.textContent = '✏️ Custom words';
-  sel.appendChild(customOpt);
 }
 
 function initLocalNameList() {
@@ -591,6 +565,23 @@ function initUcSocket() {
       UCState.isLocalMode  = !!state.isLocalMode;
       UCState.allPlayerIds = state.allPlayerIds || [];
       if (state.roomCode) UCState.roomCode = state.roomCode;
+
+      // Persist the full ptp state so refresh can restore it
+      saveUcSession();
+
+      // On reconnect to a ptp game, skip the reveal and go straight to game board
+      if (state.isReconnect) {
+        hideConnectionBar();
+        toast('✅ Back in the game!', 'success', 3000);
+        showScreen('uc-game');
+        renderUcPhaseHeader(state.phase, state.round);
+        renderUcPlayerList(state.players);
+        renderUcWordPill(null, null);
+        renderUcPhasePanel(state.phase, state);
+        if (state.phaseEndTime) startUcTimer(state.phaseEndTime);
+        return;
+      }
+
       showScreen('uc-game');
       renderUcPhaseHeader(state.phase, state.round);
       renderUcPlayerList(state.players);
@@ -598,6 +589,9 @@ function initUcSocket() {
       startPtpReveal();
       return;
     }
+
+    // Persist so the word survives a refresh
+    saveUcSession();
 
     showScreen('uc-game');
     renderUcPhaseHeader(state.phase, state.round);
@@ -625,36 +619,55 @@ function initUcSocket() {
       showUcPanel('uc-panel-blank-guess');
     }
 
+    // Keep session current so refresh mid-game lands on the right phase
+    saveUcSession();
+
     // Request fresh state to get updated player list & clues
     getSocket().emit('uc_request_state', { roomCode: UCState.roomCode });
   });
 
   // ── State snapshot ────────────────────────
-  s.on('uc_state_snapshot', ({ state }) => {
-    // IMPORTANT: preserve myWord — it is NOT in state snapshots
-    const savedWord = UCState.myWord;
+  s.on('uc_state_snapshot', ({ state, isReconnect }) => {
+    // myWord secrecy:
+    //   - During normal play: keep what's already in memory (set by uc_game_started).
+    //   - After a page refresh: memory is null but localStorage restored it via
+    //     attemptUcReconnect, OR the server just included it in state.myWord.
+    //     Accept whichever is available.
+    UCState.myWord = UCState.myWord || state.myWord || null;
+
     UCState.gameState  = state;
     UCState.phase      = state.phase;
-    UCState.myRole     = state.myRole;
-    UCState.myRoleMeta = state.myRoleMeta;
-    UCState.myWord     = savedWord; // restore — never overwrite from snapshot
+    UCState.myRole     = state.myRole   || UCState.myRole;
+    UCState.myRoleMeta = state.myRoleMeta || UCState.myRoleMeta;
+    UCState.isHost     = state.isHostPlayer || UCState.isHost;
+
+    if (isReconnect) {
+      hideConnectionBar();
+      toast('✅ Back in the game!', 'success', 3000);
+      // Re-save session with any server-updated fields
+      saveUcSession();
+    }
 
     if (state.phase === 'uc_lobby') {
       showScreen('uc-lobby');
+      qs('#uc-lobby-room-code').textContent = state.roomCode || UCState.roomCode || '';
       renderUcLobby(state);
       showHostSettings(UCState.isHost);
       return;
     }
+
+    // Show cancel button for host in-game
+    qs('#uc-btn-cancel-game')?.classList.toggle('hidden', !UCState.isHost);
 
     showScreen('uc-game');
     renderUcPhaseHeader(state.phase, state.round);
     renderUcPlayerList(state.players);
     renderUcWordPill(state.myRole, UCState.myWord);
 
-    const resultPhases = ['uc_word_reveal','uc_vote_result','uc_game_over','uc_blank_guess'];
-    if (!resultPhases.includes(state.phase)) {
-      renderUcPhasePanel(state.phase, state);
-    }
+    // On reconnect, always re-render the active phase panel
+    // (even result phases — player needs to see current state)
+    renderUcPhasePanel(state.phase, state);
+
     if (state.phaseEndTime) startUcTimer(state.phaseEndTime);
     if (state.voteTally && state.phase === 'uc_voting') {
       renderUcVoteTally(state.voteTally);
@@ -817,21 +830,112 @@ function showHostSettings(isHost) {
   qs('#uc-settings-view')?.classList.toggle('hidden', isHost);
 }
 
-function populateCategorySelect(categories) {
-  const sel = qs('#uc-setting-category');
-  if (!sel || !categories?.length) return;
-  // Keep the 'random' option, add categories
-  sel.innerHTML = '<option value="random">🎲 Random (any category)</option>';
+// ─────────────────────────────────────────────
+// CATEGORY CHIP GRIDS (multi-select)
+// ─────────────────────────────────────────────
+
+/**
+ * Build a chip grid inside `container`.
+ * Each chip = one category. Clicking toggles it.
+ * A "✏️ Custom" chip at the end opens the custom-words row.
+ * `onChangeCallback(selectedKeys)` is called whenever selection changes.
+ */
+function buildCategoryChipGrid(container, hintEl, categories, onChangeCallback) {
+  if (!container || !categories?.length) return;
+  container.innerHTML = '';
+
+  const selected = new Set();
+
+  const updateHint = () => {
+    if (!hintEl) return;
+    const hasCustom = selected.has('custom');
+    if (selected.size === 0) {
+      hintEl.textContent = 'None selected — picks from all categories';
+    } else if (hasCustom && selected.size === 1) {
+      hintEl.textContent = 'Using your custom words';
+    } else {
+      const names = [...selected]
+        .filter(k => k !== 'custom')
+        .map(k => categories.find(c => c.key === k)?.label || k);
+      hintEl.textContent = `${names.length} categor${names.length === 1 ? 'y' : 'ies'} selected`;
+    }
+  };
+
+  const fireChange = () => {
+    updateHint();
+    const isCustomOnly = selected.has('custom') && selected.size === 1;
+    const isCustomMixed = selected.has('custom') && selected.size > 1;
+    // If custom is selected, pass 'custom'; otherwise pass array of keys (empty = random all)
+    if (isCustomOnly || isCustomMixed) {
+      onChangeCallback('custom', [...selected].filter(k => k !== 'custom'));
+    } else {
+      onChangeCallback([...selected]);
+    }
+  };
+
+  // Category chips
   categories.forEach(cat => {
-    const opt = document.createElement('option');
-    opt.value = cat.key;
-    opt.textContent = `${cat.emoji} ${cat.label} (${cat.pairCount} pairs)`;
-    sel.appendChild(opt);
+    const chip = document.createElement('button');
+    chip.type      = 'button';
+    chip.className = 'cat-chip';
+    chip.dataset.key = cat.key;
+    chip.innerHTML = `${cat.emoji ? escHtml(cat.emoji) + ' ' : ''}<span>${escHtml(cat.label)}</span>`;
+    chip.title     = `${cat.pairCount} word pairs`;
+    chip.addEventListener('click', () => {
+      if (selected.has(cat.key)) {
+        selected.delete(cat.key);
+        chip.classList.remove('active');
+      } else {
+        selected.add(cat.key);
+        chip.classList.add('active');
+      }
+      fireChange();
+    });
+    container.appendChild(chip);
   });
-  const customOpt = document.createElement('option');
-  customOpt.value = 'custom';
-  customOpt.textContent = '✏️ Custom Words';
-  sel.appendChild(customOpt);
+
+  // Custom chip
+  const customChip = document.createElement('button');
+  customChip.type      = 'button';
+  customChip.className = 'cat-chip cat-chip-custom';
+  customChip.dataset.key = 'custom';
+  customChip.innerHTML = '✏️ <span>Custom</span>';
+  customChip.title     = 'Enter your own word pair';
+  customChip.addEventListener('click', () => {
+    if (selected.has('custom')) {
+      selected.delete('custom');
+      customChip.classList.remove('active');
+    } else {
+      selected.add('custom');
+      customChip.classList.add('active');
+    }
+    fireChange();
+  });
+  container.appendChild(customChip);
+
+  updateHint();
+}
+
+/** Populate the lobby chip grid */
+function populateCategorySelect(categories) {
+  const container = qs('#uc-setting-category-chips');
+  const hintEl    = qs('#uc-setting-category-hint');
+  buildCategoryChipGrid(container, hintEl, categories, (val, _extra) => {
+    const isCustom = val === 'custom';
+    qs('#uc-custom-words-row')?.classList.toggle('hidden', !isCustom);
+    emitSettingsChange({ category: isCustom ? 'custom' : val });
+  });
+}
+
+/** Populate the local card chip grid */
+function populateLocalCategorySelect(categories) {
+  const container = qs('#uc-local-category-chips');
+  const hintEl    = qs('#uc-local-category-hint');
+  buildCategoryChipGrid(container, hintEl, categories, (val, _extra) => {
+    const isCustom = val === 'custom';
+    LocalSettings.category = val; // array or 'custom'
+    qs('#uc-local-custom-row')?.classList.toggle('hidden', !isCustom);
+  });
 }
 
 function renderSettingsView(settings) {
@@ -1948,9 +2052,17 @@ function injectLocalPeekButtons() {
 function saveUcSession() {
   try {
     localStorage.setItem(UC_SESSION_KEY, JSON.stringify({
-      playerId:   UCState.playerId,
-      playerName: UCState.playerName,
-      roomCode:   UCState.roomCode,
+      playerId:    UCState.playerId,
+      playerName:  UCState.playerName,
+      roomCode:    UCState.roomCode,
+      myWord:      UCState.myWord,      // saved so word survives refresh
+      myRole:      UCState.myRole,
+      isHost:      UCState.isHost,
+      isLocalMode: UCState.isLocalMode,
+      // ptpPlayers contains all words — only save in local mode where
+      // all players share the device (single socket, no secrecy risk)
+      ptpPlayers:  UCState.isLocalMode ? UCState.ptpPlayers : null,
+      allPlayerIds: UCState.isLocalMode ? UCState.allPlayerIds : null,
     }));
   } catch (_) {}
 }
@@ -1967,16 +2079,29 @@ function clearUcSession() {
   UCState.isHost = false; UCState.gameState = null;
   UCState.myRole = UCState.myRoleMeta = UCState.myWord = null;
   UCState.clueSubmitted = false; UCState.myVote = null;
+  UCState.isLocalMode = false; UCState.ptpPlayers = []; UCState.allPlayerIds = [];
   try { localStorage.removeItem(UC_SESSION_KEY); } catch (_) {}
 }
 
 function attemptUcReconnect() {
   const session = loadUcSession();
   if (!session?.playerId || !session?.roomCode) return;
-  UCState.playerId   = session.playerId;
-  UCState.playerName = session.playerName;
-  UCState.roomCode   = session.roomCode;
-  // Wait for the socket to be ready (created by client.js) then re-join
+
+  // Restore everything that was saved — word is already here before the
+  // socket connects, so uc_state_snapshot can't accidentally overwrite it
+  UCState.playerId     = session.playerId;
+  UCState.playerName   = session.playerName;
+  UCState.roomCode     = session.roomCode;
+  UCState.myWord       = session.myWord   || null;
+  UCState.myRole       = session.myRole   || null;
+  UCState.isHost       = session.isHost   || false;
+  UCState.isLocalMode  = session.isLocalMode || false;
+  UCState.ptpPlayers   = session.ptpPlayers  || [];
+  UCState.allPlayerIds = session.allPlayerIds || [];
+
+  // Show a subtle reconnecting indicator
+  showConnectionBar('⏳ Reconnecting to game…');
+
   const doReconnect = () => {
     const s = getSocket();
     if (!s) { setTimeout(doReconnect, 100); return; }

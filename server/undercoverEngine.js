@@ -51,7 +51,7 @@
  *   maxRounds       : number | 0 (0 = play until win condition, max 20)
  */
 
-const { getRandomPair, getRandomPairFromAny, validateCustomPair } = require('./wordPacks');
+const { getRandomPair, getRandomPairFromAny, getRandomPairFromSelected, validateCustomPair } = require('./wordPacks');
 
 // ─────────────────────────────────────────────
 // CONSTANTS
@@ -102,7 +102,7 @@ const UC_PHASES = {
 };
 
 const DEFAULT_SETTINGS = {
-  category:           'random',
+  category:           'random',  // 'random' | 'custom' | string key | string[] of keys
   customWordA:        '',
   customWordB:        '',
   undercoverCount:    1,
@@ -285,7 +285,8 @@ class UndercoverEngine {
     }
 
     // Validate custom words if category is custom
-    if (this.settings.category === 'custom') {
+    const cat = this.settings.category;
+    if (cat === 'custom' || (Array.isArray(cat) && cat.includes('custom'))) {
       const v = validateCustomPair(this.settings.customWordA, this.settings.customWordB);
       if (!v.valid) return { success: false, error: v.error };
     }
@@ -358,19 +359,31 @@ class UndercoverEngine {
   }
 
   _selectWordPair() {
-    if (this.settings.category === 'custom') {
+    const cat = this.settings.category;
+
+    if (cat === 'custom') {
       this.wordA = this.settings.customWordA.trim();
       this.wordB = this.settings.customWordB.trim();
       this.category = 'custom';
       this.categoryLabel = 'Custom';
-    } else if (this.settings.category === 'random') {
+    } else if (Array.isArray(cat)) {
+      // Multi-category selection — pick randomly across selected categories
+      const pair = cat.length === 0
+        ? getRandomPairFromAny()
+        : getRandomPairFromSelected(cat);
+      this.wordA = pair.wordA;
+      this.wordB = pair.wordB;
+      this.category = pair.category;
+      this.categoryLabel = pair.categoryLabel;
+    } else if (cat === 'random') {
       const pair = getRandomPairFromAny();
       this.wordA = pair.wordA;
       this.wordB = pair.wordB;
       this.category = pair.category;
       this.categoryLabel = pair.categoryLabel;
     } else {
-      const pair = getRandomPair(this.settings.category);
+      // Single named category key
+      const pair = getRandomPair(cat);
       this.wordA = pair.wordA;
       this.wordB = pair.wordB;
       this.category = pair.category;

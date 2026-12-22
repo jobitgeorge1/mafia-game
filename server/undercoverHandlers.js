@@ -221,10 +221,28 @@ function registerUndercoverHandlers(io, roomManager) {
             engine.updateSocketId(existingId, socket.id);
             store.ucPlayerMap.set(existingId, code);
 
-            const state = engine.phase === UC_PHASES.LOBBY
-              ? engine.getLobbyState()
-              : engine.getStateForPlayer(existingId);
-            socket.emit('uc_state_snapshot', { state });
+            // Local/pass-the-phone mode: re-send the full game_started payload
+            // so the client can restore ptpPlayers and all player words
+            if (engine.settings.passThePhone && engine._ptpPlayers) {
+              const baseState = engine.getStateForPlayer(existingId);
+              socket.emit('uc_game_started', {
+                state: {
+                  ...baseState,
+                  passThePhone: true,
+                  isLocalMode:  true,
+                  ptpPlayers:   engine._ptpPlayers,
+                  allPlayerIds: engine._allPlayerIds || [],
+                  roomCode:     code,
+                  isReconnect:  true,
+                },
+              });
+            } else {
+              const state = engine.phase === UC_PHASES.LOBBY
+                ? engine.getLobbyState()
+                : engine.getStateForPlayer(existingId);
+              socket.emit('uc_state_snapshot', { state, isReconnect: true });
+            }
+
             broadcastUcLobbyUpdate(io, engine, code);
             console.log(`[UC] Reconnected: ${existingId} → ${code}`);
             return;
@@ -561,6 +579,10 @@ function registerUndercoverHandlers(io, roomManager) {
                   : p.role === 'civilian'   ? engine.wordA
                   : null,
         })).sort(() => Math.random() - 0.5);
+
+        // Persist on engine so reconnect can re-send the same list
+        engine._ptpPlayers    = ptpPlayers;
+        engine._allPlayerIds  = playerIds;
 
         const baseState = engine.getStateForPlayer(playerIds[0]);
 
