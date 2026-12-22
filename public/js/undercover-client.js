@@ -344,12 +344,7 @@ function bindUcLobbyEvents() {
 }
 
 function bindSettingsControls() {
-  // Category select
-  qs('#uc-setting-category')?.addEventListener('change', e => {
-    const val = e.target.value;
-    qs('#uc-custom-words-row').style.display = val === 'custom' ? '' : 'none';
-    emitSettingsChange({ category: val });
-  });
+  // Category chips are wired by populateCategorySelect (called from uc_categories / uc_room_created / uc_room_joined)
 
   // Custom words — debounced
   let customDebounce;
@@ -941,15 +936,33 @@ function populateLocalCategorySelect(categories) {
 function renderSettingsView(settings) {
   const container = qs('#uc-settings-view-content');
   if (!container) return;
+
+  // Readable category label
+  const cat = settings.category;
+  let catLabel;
+  if (!cat || cat === 'random' || (Array.isArray(cat) && cat.length === 0)) {
+    catLabel = 'Random (all)';
+  } else if (cat === 'custom') {
+    catLabel = 'Custom words';
+  } else if (Array.isArray(cat)) {
+    // Look up labels from cached category list
+    const catList = UCState.categories || [];
+    const names = cat.map(k => catList.find(c => c.key === k)?.label || k);
+    catLabel = names.join(', ');
+  } else {
+    const catList = UCState.categories || [];
+    catLabel = catList.find(c => c.key === cat)?.label || cat;
+  }
+
   const rows = [
-    ['Category',   settings.category === 'random' ? 'Random' : settings.category === 'custom' ? 'Custom' : settings.category],
-    ['Impersonators', settings.undercoverCount],
-    ['Blank',      settings.includeBlank ? 'On' : 'Off'],
-    ['Clue Timer', settings.clueTimeLimit === 0 ? '∞ Unlimited' : `${settings.clueTimeLimit}s`],
-    ['Vote Timer', settings.voteTime === 0 ? '∞ Unlimited' : `${settings.voteTime}s`],
-    ['Show Category', settings.showCategoryToAll ? 'Yes' : 'No'],
-    ['Reveal on Elim', settings.revealRoleOnElim ? 'Yes' : 'No'],
-    ['Max Rounds', settings.maxRounds === 0 ? 'Unlimited' : settings.maxRounds],
+    ['Category',          catLabel],
+    ['Impersonators',     settings.undercoverCount],
+    ['Blank',             settings.includeBlank ? 'On' : 'Off'],
+    ['Clue Timer',        settings.clueTimeLimit === 0 ? '∞ Unlimited' : `${settings.clueTimeLimit}s`],
+    ['Vote Timer',        settings.voteTime === 0 ? '∞ Unlimited' : `${settings.voteTime}s`],
+    ['Show Category',     settings.showCategoryToAll ? 'Yes' : 'No'],
+    ['Reveal on Elim',    settings.revealRoleOnElim ? 'Yes' : 'No'],
+    ['Max Rounds',        settings.maxRounds === 0 ? 'Unlimited' : settings.maxRounds],
     ['📱 Pass-the-Phone', settings.passThePhone ? 'On' : 'Off'],
   ];
   container.innerHTML = rows.map(([k, v]) =>
@@ -961,11 +974,28 @@ function renderSettingsView(settings) {
 function syncSettingsUI(settings) {
   if (!UCState.isHost) return;
 
-  // Category
-  const catSel = qs('#uc-setting-category');
-  if (catSel && settings.category) catSel.value = settings.category;
-  if (qs('#uc-custom-words-row')) {
-    qs('#uc-custom-words-row').style.display = settings.category === 'custom' ? '' : 'none';
+  // Category chips — mark the right ones active
+  const cat = settings.category;
+  const selectedKeys = new Set(
+    Array.isArray(cat) ? cat : (cat && cat !== 'random' ? [cat] : [])
+  );
+  qs('#uc-setting-category-chips')?.querySelectorAll('.cat-chip').forEach(chip => {
+    chip.classList.toggle('active', selectedKeys.has(chip.dataset.key));
+  });
+  const isCustom = cat === 'custom' || (Array.isArray(cat) && cat.includes('custom'));
+  qs('#uc-custom-words-row')?.classList.toggle('hidden', !isCustom);
+
+  // Update hint text
+  const hintEl = qs('#uc-setting-category-hint');
+  if (hintEl) {
+    if (!cat || cat === 'random' || (Array.isArray(cat) && cat.length === 0)) {
+      hintEl.textContent = 'None selected — picks from all categories';
+    } else if (isCustom && selectedKeys.size <= 1) {
+      hintEl.textContent = 'Using your custom words';
+    } else {
+      const n = [...selectedKeys].filter(k => k !== 'custom').length;
+      hintEl.textContent = `${n} categor${n === 1 ? 'y' : 'ies'} selected`;
+    }
   }
 
   // Toggle groups

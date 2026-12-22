@@ -2178,3 +2178,61 @@ details[open] .local-settings-summary::after {
 .local-setting-row .setting-toggle-group {
   flex-wrap: wrap;
 }
+
+/* ════════════════════════════════════════════════
+   CATEGORY CHIP GRID — multi-select
+════════════════════════════════════════════════ */
+.cat-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--border-light, rgba(255,255,255,0.1));
+  background: var(--bg-raised, #12131f);
+  color: var(--text-secondary, #ccd);
+  transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
+  user-select: none;
+  line-height: 1;
+  white-space: nowrap;
+}
+.cat-chip:hover {
+  border-color: rgba(74,158,255,0.4);
+  color: var(--text-primary, #fff);
+  background: rgba(74,158,255,0.07);
+}
+.cat-chip.active {
+  background: rgba(74,158,255,0.18);
+  border-color: var(--accent-blue, #4a9eff);
+  color: var(--accent-blue, #4a9eff);
+  font-weight: 600;
+}
+.cat-chip.active:hover {
+  background: rgba(74,158,255,0.25);
+}
+.cat-chip-custom {
+  border-style: dashed;
+}
+.cat-chip-custom.active {
+  background: rgba(155,109,255,0.15);
+  border-color: var(--uc-undercover-color, #9b6dff);
+  color: var(--uc-undercover-color, #9b6dff);
+  border-style: solid;
+}
+
+.cat-chip-hint {
+  font-size: 0.74rem;
+  color: var(--text-muted, #8899aa);
+  margin: 5px 0 0;
+  font-style: italic;
+}
