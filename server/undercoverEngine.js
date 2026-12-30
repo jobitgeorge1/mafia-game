@@ -161,6 +161,7 @@ class UndercoverEngine {
     this.clues          = new Map(); // playerId → { playerId, playerName, clue, skipped, updatedAt }
     this.clueTimer      = null;
     this.clueEndTime    = null;
+    this.clueRound      = 0;        // how many clue rounds have happened this game-round
 
     /** Voting state */
     this.votes          = new Map();   // voterId → targetId
@@ -349,6 +350,7 @@ class UndercoverEngine {
     this.clues       = new Map(); // playerId → { playerId, playerName, clue, skipped, updatedAt }
     this.votes       = new Map();
     this.skipVotes   = new Set();
+    this.clueRound   = 0;
 
     for (const p of this.players.values()) {
       p.hasGivenClue = false;
@@ -482,6 +484,7 @@ class UndercoverEngine {
   _startCluePhase() {
     this._clearPhaseTimer();
     this.phase = UC_PHASES.CLUE_GIVING;
+    this.clueRound++;
 
     if (this.settings.clueTimeLimit > 0) {
       this.clueEndTime  = Date.now() + this.settings.clueTimeLimit * 1000;
@@ -493,7 +496,7 @@ class UndercoverEngine {
       this.phaseEndTime = null;
     }
 
-    this.onEvent('uc_phase_change', this._buildPhasePayload(UC_PHASES.CLUE_GIVING));
+    this.onEvent('uc_phase_change', { ...this._buildPhasePayload(UC_PHASES.CLUE_GIVING), clueRound: this.clueRound });
   }
 
   /**
@@ -898,6 +901,52 @@ class UndercoverEngine {
     return { success: true };
   }
 
+  /**
+   * Any alive player can skip the current phase timer immediately.
+   * During CLUE_GIVING: ends clue phase → voting (same as hostEndClues).
+   * During VOTING: resolves vote immediately (same as hostEndVote).
+   */
+  skipTimer(requesterId) {
+    const player = this.players.get(requesterId);
+    if (!player?.alive) {
+      return { success: false, error: 'Only alive players can skip the timer.' };
+    }
+    if (this.phase === UC_PHASES.CLUE_GIVING) {
+      this._clearPhaseTimer();
+      this._endCluePhase();
+      return { success: true };
+    }
+    if (this.phase === UC_PHASES.VOTING) {
+      this._clearPhaseTimer();
+      this._resolveVote();
+      return { success: true };
+    }
+    return { success: false, error: 'No timer is running right now.' };
+  }
+
+  /**
+   * Any alive player can request another clue round instead of going to vote.
+   * Clears submitted clues and restarts the clue phase with a fresh timer.
+   */
+  anotherClueRound(requesterId) {
+    const player = this.players.get(requesterId);
+    if (!player?.alive) {
+      return { success: false, error: 'Only alive players can request another clue round.' };
+    }
+    if (this.phase !== UC_PHASES.CLUE_GIVING) {
+      return { success: false, error: 'Not in the clue phase.' };
+    }
+    this._clearPhaseTimer();
+    // Reset all clues so everyone gives fresh clues this round
+    this.clues = new Map();
+    for (const p of this.players.values()) {
+      p.hasGivenClue = false;
+    }
+    this._log(`Round ${this.round}, clue round ${this.clueRound + 1}: players will give clues again.`);
+    this._startCluePhase();
+    return { success: true };
+  }
+
   // ─────────────────────────────────────────────
   // STATE SNAPSHOTS
   // ─────────────────────────────────────────────
@@ -968,6 +1017,7 @@ class UndercoverEngine {
       totalAlive:      this.getAlivePlayers().length,
       myClue:          this.clues.get(playerId) || null,
       clueEndTime:     this.phaseEndTime,
+      clueRound:       this.clueRound,
 
       // Timer
       phaseEndTime:    this.phaseEndTime,
@@ -1030,6 +1080,7 @@ class UndercoverEngine {
     return {
       phase,
       round:          this.round,
+      clueRound:      this.clueRound,
       phaseEndTime:   this.phaseEndTime,
       alivePlayers:   this.getAlivePlayers().map(p => ({ id: p.id, name: p.name })),
       clues:          this._getCluesArray(),

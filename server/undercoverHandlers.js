@@ -405,6 +405,40 @@ function registerUndercoverHandlers(io, roomManager) {
       }
     });
 
+    // ── SKIP TIMER (any alive player) ─────────────────────────
+    socket.on('uc_skip_timer', ({ roomCode } = {}) => {
+      try {
+        const engine = getUcEngineForSocket(socket, roomCode, roomManager);
+        if (!engine) return;
+        // In local mode any acting player id is valid; use socket's playerId
+        const actingId = engine.settings.passThePhone
+          ? [...engine.players.keys()].find(id => {
+              const p = engine.players.get(id);
+              return p?.alive && p?.connected;
+            }) || socket.ucPlayerId
+          : socket.ucPlayerId;
+        const result = engine.skipTimer(actingId);
+        if (!result.success) return socket.emit('uc_error', { message: result.error });
+      } catch (err) {
+        console.error('[uc_skip_timer]', err);
+      }
+    });
+
+    // ── ANOTHER CLUE ROUND (any alive player) ─────────────────
+    socket.on('uc_another_clue_round', ({ roomCode, localPlayerId } = {}) => {
+      try {
+        const engine = getUcEngineForSocket(socket, roomCode, roomManager);
+        if (!engine) return;
+        const actingId = (engine.settings.passThePhone && localPlayerId)
+          ? localPlayerId
+          : socket.ucPlayerId;
+        const result = engine.anotherClueRound(actingId);
+        if (!result.success) return socket.emit('uc_error', { message: result.error });
+      } catch (err) {
+        console.error('[uc_another_clue_round]', err);
+      }
+    });
+
     // ── HOST END VOTE (resolve immediately) ───────────────────
     socket.on('uc_host_end_vote', ({ roomCode } = {}) => {
       try {
